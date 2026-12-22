@@ -38,6 +38,7 @@ def make_settings(tmp_path: Path, **overrides) -> Settings:
         ollama_enabled=True,
         localai_enabled=False,  # tests that need it switch it on with a 127.0.0.1 address
         together_enabled=True,  # no key: "not set up" unless a test gives one
+        together_paid_models="",  # free models only, unless a test allows a paid one
         gemini_default_model="",
         groq_default_model="",
         ollama_default_model="",

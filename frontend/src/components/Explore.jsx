@@ -18,7 +18,6 @@ export function ExploreApp({ projectId }) {
   const [error, setError] = useState(null)
   const [open, setOpen] = useState(null) // the link shown in the frame
   const [flow, setFlow] = useState(null) // { job, kind: 'install' | 'run', exec, next, web }
-  const [consent, setConsent] = useState(false)
   const [args, setArgs] = useState('')
   const [command, setCommand] = useState(null)
 
@@ -47,9 +46,9 @@ export function ExploreApp({ projectId }) {
 
   const comp = env.components.find((c) => info.web_app && c.path === info.web_app.component && c.stack === info.web_app.stack) || env.components[0]
   const cli = (comp?.commands || []).filter((c) => c.kind === 'run' && !c.server)
-  const needsHost = env.backend.requires_host_consent
   const needsInstall = comp && comp.install_required_for.includes('run') && (!comp.installed || comp.installed.backend !== env.backend.selected)
-  const target = comp ? { component: comp.path, stack: comp.stack, allow_host_execution: consent } : null
+  // Pressing Start is the go-ahead to run it; without Docker the restricted runner's limits still apply.
+  const target = comp ? { component: comp.path, stack: comp.stack, allow_host_execution: true } : null
   const busy = flow && !flow.done
   const otherRun = status?.active && !(flow && flow.exec === status.active.id) && !live
 
@@ -101,11 +100,6 @@ export function ExploreApp({ projectId }) {
     refreshStatus()
   }
 
-  const consentBox = needsHost && !open && !webRunning && !live && (info.web_app || cli.length > 0) && (
-    <label className="check"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-      The safest isolation (Docker) isn't available here. Allow running this app in the restricted runner instead.</label>
-  )
-
   return (
     <div className="card explore">
       <div className="explore-head">
@@ -122,14 +116,13 @@ export function ExploreApp({ projectId }) {
         <div className="row">
           {info.static_url && !open && <button className="accent big" onClick={() => setOpen(info.static_url)}><Icon name="play" size={13} />Open the app</button>}
           {info.web_app && !open && !webRunning && !live && (
-            <button className="accent big" disabled={busy || otherRun || (needsHost && !consent)} onClick={startWeb}><Icon name="play" size={13} />Start the app</button>
+            <button className="accent big" disabled={busy || otherRun} onClick={startWeb}><Icon name="play" size={13} />Start the app</button>
           )}
           {open && <a className="button" href={open} target="_blank" rel="noreferrer">Open in a new tab <Icon name="external" size={12} /></a>}
           {(live || webRunning) && <button className="ghost" onClick={stop}>Stop the app</button>}
           {open && info.static_url && <button className="ghost" onClick={() => setOpen(null)}>Close</button>}
         </div>
       </div>
-      {consentBox}
       {otherRun && !busy && <Note kind="info">Something else is running for this project right now ({status.active.kind}). Try again when it finishes.</Note>}
       <ErrorNote error={error} />
 
@@ -155,7 +148,7 @@ export function ExploreApp({ projectId }) {
             {(cli.find((c) => c.key === command) || cli[0]).accepts_args && (
               <input type="text" value={args} onChange={(e) => setArgs(e.target.value)} placeholder='What to tell it, e.g. add "Buy milk"' style={{ maxWidth: 360 }} />
             )}
-            <button className="primary" disabled={busy || otherRun || (needsHost && !consent)} onClick={startCli}><Icon name="play" size={13} />Run it</button>
+            <button className="primary" disabled={busy || otherRun} onClick={startCli}><Icon name="play" size={13} />Run it</button>
           </div>
           {flow?.kind === 'run' && !flow.web && !flow.done && <Progress key={flow.job} jobId={flow.job} kind="run" title="Running the app" onDone={finished} />}
           {flow?.kind === 'run' && !flow.web && flow.done && <RunEnded projectId={projectId} executionId={flow.exec} cli />}

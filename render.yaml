@@ -29,9 +29,7 @@ services:
         sync: false
       - key: NVIDIA_API_KEY           # optional; free for development (Llama 4)
         sync: false
-      - key: TOGETHER_API_KEY         # optional; free models, plus any named in TOGETHER_PAID_MODELS
-        sync: false
-      - key: TOGETHER_PAID_MODELS     # optional; paid models you allow by name, tried after every free one
+      - key: TOGETHER_API_KEY         # optional; free models, then paid DeepSeek as a last resort
         sync: false
       - key: OLLAMA_ENABLED           # no local AI on Render: it can't reach the user's computer
         value: "false"

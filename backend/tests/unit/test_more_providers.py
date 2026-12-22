@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings
 from app.core.exceptions import BadRequestError
 from app.main import create_app
 from app.services.llm import local_settings
@@ -59,6 +60,11 @@ async def test_together_paid_models_are_used_only_when_named_by_the_owner(tmp_pa
     result = await manager.complete(REQ, AIContext(provider="together", model=paid))
     assert result.model == paid
     assert json.loads(fake_ai.completion_requests("together")[0].content)["model"] == paid
+
+
+def test_deepseek_on_together_is_allowed_by_default_and_can_be_turned_off(tmp_path):
+    assert Settings(_env_file=None).together_paid_models == ["deepseek-ai/DeepSeek-V4.1-Flash-1214"]
+    assert make_settings(tmp_path, together_paid_models="").together_paid_models == []
 
 
 @pytest.mark.anyio

@@ -135,9 +135,9 @@ class Settings(BaseSettings):
     together_api_key: SecretStr | None = None
     together_base_url: str = "https://api.together.xyz/v1"
     together_default_model: str = ""
-    # Paid Together models the owner has chosen to allow, by exact name (empty = free models only). Each must have a
-    # pay-per-request price; the daily request budget still applies.
-    together_paid_models: CsvList = Field(default_factory=list)
+    # Paid Together models allowed by exact name (set it empty for free models only). Each must have a pay-per-request
+    # price; it is tried only after every free model of every service, and the daily request budget still applies.
+    together_paid_models: CsvList = Field(default_factory=lambda: ["deepseek-ai/DeepSeek-V4.1-Flash-1214"])
 
     # Another AI on this computer with an OpenAI-compatible server (LM Studio, llama.cpp, Jan, vLLM, LocalAI...).
     localai_enabled: bool = True
@@ -221,7 +221,7 @@ class Settings(BaseSettings):
     execution_memory_mb: int = Field(default=1024, ge=128)
     execution_cpus: float = Field(default=1.5, gt=0)
     execution_pids_limit: int = Field(default=256, ge=16)  # Docker; the host runner limits active processes
-    execution_host_max_processes: int = Field(default=64, ge=4)
+    execution_host_max_processes: int = Field(default=256, ge=4)  # Linux counts every thread of the user
     execution_run_timeout_seconds: int = Field(default=120, ge=1)
     execution_max_run_timeout_seconds: int = Field(default=3600, ge=1)
     execution_test_timeout_seconds: int = Field(default=600, ge=1)

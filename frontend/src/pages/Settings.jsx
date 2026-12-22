@@ -9,7 +9,7 @@ const ABOUT = {
   gemini: 'Google’s AI. Strong at writing code; the free tier has a daily limit.',
   groq: 'Very fast answers from open models, on a free plan.',
   nvidia: 'NVIDIA’s model catalog (Nemotron, Qwen, Kimi and others; Llama 4 when it is offered). Free for development, with a limit on requests per minute.',
-  together: 'Open models (Llama, DeepSeek and others). Its free models are used first; a paid model is used only if the app owner allowed it by name, and it is marked “paid”.',
+  together: 'Open models (DeepSeek and others). Its free models are used first; paid DeepSeek is used only as a last resort and is marked “paid”.',
   openrouter: 'Access to several free models through one service.',
   ollama: 'Ollama on your computer. Install it from ollama.com, then download a model, e.g. “ollama pull llama3.1”.',
   localai: 'LM Studio, llama.cpp, Jan or another AI app on your computer that offers an OpenAI-style server.',
@@ -112,7 +112,7 @@ function AISettings() {
         </div>
 
         <h3>{onDevice ? 'Which AI on your computer?' : 'Which online service?'}</h3>
-        <p className="muted small">{onDevice ? 'Automatic uses whichever is running.' : 'Free services and free models are always tried first. A paid model is used only if the app owner allowed it by name, only after every free one has failed, and it is marked “paid”.'}</p>
+        <p className="muted small">{onDevice ? 'Automatic uses whichever is running.' : 'Free services and free models are always tried first. Paid DeepSeek (on Together) is used only after every free one has failed, and it is marked “paid”.'}</p>
         <div className="choices" role="radiogroup" aria-label="AI service">
           <button role="radio" aria-checked={!choice.provider} className={`choice ${!choice.provider ? 'on' : ''}`} onClick={() => pick(null)}>
             <strong>Automatic <span className="chip run">Recommended</span></strong>

@@ -11,7 +11,6 @@ const pretty = (name) => String(name || '').split('::').pop().replace(/^test_/, 
 export function TestTab({ projectId }) {
   const [env, setEnv] = useState(null)
   const [last, setLast] = useState(null)
-  const [consent, setConsent] = useState(false)
   const [flow, setFlow] = useState(null) // { job, kind, exec, next }
   const [error, setError] = useState(null)
 
@@ -24,8 +23,7 @@ export function TestTab({ projectId }) {
   if (!env) return error ? <ErrorNote error={error} /> : <Spinner label="Looking at the project…" />
   const comp = env.components[0]
   if (!comp) return <div className="card"><p className="muted">This project has nothing that can be run or tested automatically (only Python and JavaScript projects are supported).</p></div>
-  const target = { component: comp.path, stack: comp.stack, allow_host_execution: consent }
-  const needsHost = env.backend.requires_host_consent
+  const target = { component: comp.path, stack: comp.stack, allow_host_execution: true } // pressing the button is the go-ahead; the restricted runner's limits still apply
   const needsInstall = (kind) => comp.install_required_for.includes(kind)
     && (!comp.installed || comp.installed.backend !== env.backend.selected)
   const hasTests = comp.commands.some((c) => c.kind === 'test')
@@ -77,12 +75,8 @@ export function TestTab({ projectId }) {
         <h2>Check that everything works</h2>
         <p className="muted">Runs the project's own automatic checks in a safe, separate area of this computer, so nothing can affect your files.
           {needsInstall('test') && ' The first time, the libraries it needs are downloaded (about 1–2 minutes).'}</p>
-        {needsHost && (
-          <label className="check"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            Docker isn't running, so the safest isolation is unavailable. Allow running this project's checks directly on this computer.</label>
-        )}
         {hasTests ? (
-          <button className="accent big" disabled={running || (needsHost && !consent)} onClick={() => start('test')}><Icon name="play" size={13} />Run tests</button>
+          <button className="accent big" disabled={running} onClick={() => start('test')}><Icon name="play" size={13} />Run tests</button>
         ) : <p className="muted">This project doesn't include automatic tests.</p>}
         <ErrorNote error={error} />
       </div>
@@ -94,7 +88,7 @@ export function TestTab({ projectId }) {
       {last && !running && <TestResult key={last} projectId={projectId} executionId={last} />}
 
       {runCommands.length > 0 && (
-        <TryIt projectId={projectId} commands={runCommands} disabled={running || (needsHost && !consent)}
+        <TryIt projectId={projectId} commands={runCommands} disabled={running}
           onStart={(body) => start('run', body)} flow={flow?.kind === 'run' ? flow : null} onDone={finished} />
       )}
     </>

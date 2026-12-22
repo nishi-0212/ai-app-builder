@@ -10,7 +10,7 @@ every process it spawns are bound by the job's limits from their first instructi
 * ``KILL_ON_JOB_CLOSE``: if the backend dies, the whole tree dies with it,
 * timeout / cancel terminate the whole job (``TerminateJobObject``), not just the first process.
 
-Elsewhere the child gets its own session and ``RLIMIT_AS``/``RLIMIT_NPROC`` limits; kill uses the
+Elsewhere the child gets its own session and ``RLIMIT_DATA``/``RLIMIT_NPROC`` limits; kill uses the
 process group. The child never inherits a console window or stdin (``DEVNULL``).
 """
 
@@ -188,9 +188,9 @@ def _posix_limits(memory_mb: int | None, max_processes: int | None) -> Callable[
     def apply() -> None:  # runs in the child before exec
         import resource
 
-        if memory_mb:
-            limit = memory_mb * 1024 * 1024
-            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        if memory_mb:  # RLIMIT_DATA, not RLIMIT_AS: Node.js reserves far more address space than it uses, and
+            limit = memory_mb * 1024 * 1024  # aborts at start-up under RLIMIT_AS (npm could never run on Linux)
+            resource.setrlimit(resource.RLIMIT_DATA, (limit, limit))
         if max_processes and hasattr(resource, "RLIMIT_NPROC"):
             resource.setrlimit(resource.RLIMIT_NPROC, (max_processes, max_processes))
     return apply
