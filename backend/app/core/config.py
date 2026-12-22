@@ -238,7 +238,7 @@ class Settings(BaseSettings):
     execution_run_timeout_seconds: int = Field(default=120, ge=1)
     execution_max_run_timeout_seconds: int = Field(default=3600, ge=1)
     execution_test_timeout_seconds: int = Field(default=600, ge=1)
-    execution_install_timeout_seconds: int = Field(default=900, ge=1)
+    execution_install_timeout_seconds: int = Field(default=1800, ge=1)  # slow free servers need longer
     execution_max_concurrent: int = Field(default=2, ge=1)
     # stdout/stderr kept in the database per execution (the tail); the full log file is capped separately.
     execution_output_max_chars: int = Field(default=100_000, ge=1_000)

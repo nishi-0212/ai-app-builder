@@ -5,6 +5,7 @@ import { CodeBrowser, ErrorNote, Note, Progress, RichText, Spinner, StatusChip, 
 import { ChangeTab, HistoryTab } from '../components/Changes.jsx'
 import { TestTab } from '../components/Testing.jsx'
 import { ExploreApp } from '../components/Explore.jsx'
+import { BusyBanner } from '../components/Busy.jsx'
 import { Modal, useToast } from '../components/feedback.jsx'
 import { Cover } from '../components/fx.jsx'
 import { Icon } from '../components/icons.jsx'
@@ -90,6 +91,7 @@ export default function Project() {
           onDone={(j) => { if (j?.status === 'succeeded') toast(job.kind === 'import' ? 'Project ready' : 'Your app is ready'); setJob(null); navigate(location.pathname, { replace: true, state: null }); setRefresh((r) => r + 1) }} />
       ) : (
         <>
+          <BusyBanner projectId={id} />
           <TabBar id={id} tab={tab} />
           {tab === 'overview' && <Overview project={project} onJob={setJob} />}
           {tab === 'code' && <div className="card flush"><CodeBrowser projectId={id} refreshKey={refresh} /></div>}

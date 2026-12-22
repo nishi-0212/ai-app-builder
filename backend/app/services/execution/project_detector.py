@@ -157,6 +157,7 @@ _FORGOTTEN_PY = (
     (r"^\s*(?:import|from)\s+multipart\b", "python-multipart", ("python-multipart",)),
     (r"CryptContext\(.*bcrypt", "bcrypt", ("bcrypt",)),
     (r"\bSessionMiddleware\b", "itsdangerous", ("itsdangerous",)),
+    (r"\bJinja2Templates\b", "jinja2", ("jinja2",)),
 )
 
 

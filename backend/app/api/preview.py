@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+from collections import OrderedDict
+from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +18,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, get_owned_project
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import AuthenticationError, NotFoundError
+from app.core.security import decode_access_token
 from app.models.execution import ACTIVE_EXECUTION_STATUSES, Execution
 from app.models.project import Project
 from app.services.execution import preview
@@ -26,11 +29,45 @@ router = APIRouter(tags=["preview"])
 
 STATIC_LINK_SECONDS = 2 * 3600
 MAX_BODY_BYTES = 10_000_000
-DROP_REQUEST = {"host", "cookie", "authorization", "origin", "referer", "accept-encoding", "content-length",
+# "cookie": the browser never sends this site's cookies on; the app's own cookies are kept on the server (_jar).
+# "authorization" is passed on: only the app's own page script can set it (it can't read this site's sign-in).
+DROP_REQUEST = {"host", "cookie", "origin", "referer", "accept-encoding", "content-length",
                 "connection", "upgrade", "te", "trailer", "transfer-encoding", "keep-alive", "proxy-authorization"}
 DROP_RESPONSE = {"content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive", "set-cookie",
                  "content-security-policy", "x-frame-options", "access-control-allow-origin",
                  "access-control-allow-credentials", "strict-transport-security", "cache-control"}
+
+
+# The running app's cookies (e.g. its sign-in session), kept here because the sandboxed page can't store cookies.
+# One jar per running app (project and port); only the most recent jars are kept.
+_JARS: OrderedDict[tuple[int, int], dict[str, str]] = OrderedDict()
+MAX_JARS, MAX_COOKIES = 200, 50
+# Where an app that has nothing at "/" usually keeps its start page.
+START_PAGES = ("static/index.html", "index.html", "public/index.html", "docs")
+
+
+def _jar(project_id: int, port: int) -> dict[str, str]:
+    key = (project_id, port)
+    jar = _JARS.pop(key, None) or {}
+    _JARS[key] = jar
+    while len(_JARS) > MAX_JARS:
+        _JARS.popitem(last=False)
+    return jar
+
+
+def _remember_cookies(jar: dict[str, str], set_cookie_headers: list[str]) -> None:
+    for header in set_cookie_headers:
+        try:
+            parsed = SimpleCookie()
+            parsed.load(header)
+        except CookieError:
+            continue
+        for name, morsel in parsed.items():
+            gone = morsel["max-age"] in ("0", "-1") or "1970" in (morsel["expires"] or "")
+            if gone or morsel.value == "":
+                jar.pop(name, None)
+            elif name in jar or len(jar) < MAX_COOKIES:
+                jar[name] = morsel.value
 
 
 @router.get("/api/projects/{project_id}/preview")
@@ -77,7 +114,13 @@ async def preview_page(token: str, path: str, request: Request) -> Response:
         return _message(str(exc), headers)
     base = preview.base_path(token)
     if target["port"]:
-        return await _proxy(request, target, path, base, headers)
+        response = await _proxy(request, target, path, base, headers, project_id)
+        if path == "" and request.method == "GET" and response.status_code == 404:
+            for page in START_PAGES:  # nothing at "/": open the app's real start page instead
+                probe = await _proxy(request, target, page, base, headers, project_id, probe=True)
+                if probe.status_code == 200:
+                    return RedirectResponse(base + page, status_code=307, headers=headers)
+        return response
     if target["static"] is None:
         return _message("The app isn't running. Start it again from the project's Overview.", headers)
     file = preview.resolve_static(target["static"], path)
@@ -104,23 +147,33 @@ def _target(request: Request, project_id: int, user_id: int) -> dict[str, Any]:
         return {"port": None, "keep_prefix": False, "static": static}
 
 
-async def _proxy(request: Request, target: dict[str, Any], path: str, base: str, headers: dict[str, str]) -> Response:
+async def _proxy(request: Request, target: dict[str, Any], path: str, base: str, headers: dict[str, str],
+                 project_id: int, *, probe: bool = False) -> Response:
     upstream_path = (base + path) if target["keep_prefix"] else ("/" + path)
     url = f"http://127.0.0.1:{target['port']}{upstream_path}"
     if request.url.query:
         url += "?" + request.url.query
-    body = await request.body()
+    if probe:
+        url = url.split("?", 1)[0]
+    body = b"" if probe else await request.body()
     if len(body) > MAX_BODY_BYTES:
         return _message("That request is too large for the preview.", headers, status=413)
     sent = {k: v for k, v in request.headers.items() if k.lower() not in DROP_REQUEST}
+    auth = next((k for k in sent if k.lower() == "authorization"), None)
+    if auth and _is_our_sign_in(request, sent[auth]):
+        del sent[auth]  # this site's own sign-in never reaches the app
     sent["accept-encoding"] = "identity"
+    jar = _jar(project_id, target["port"])
+    if jar:
+        sent["cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=3.0), follow_redirects=False) as client:
-            upstream = await client.request(request.method, url, headers=sent, content=body or None)
+            upstream = await client.request("GET" if probe else request.method, url, headers=sent, content=body or None)
     except httpx.ConnectError:
         return _message("The app is still starting (or has stopped). Wait a moment and reload.", headers, status=502)
     except httpx.HTTPError as exc:
         return _message(f"The app did not answer: {type(exc).__name__}", headers, status=502)
+    _remember_cookies(jar, upstream.headers.get_list("set-cookie"))
     out = {k: v for k, v in upstream.headers.items() if k.lower() not in DROP_RESPONSE}
     location = out.get("location")
     if location:  # keep redirects inside the preview
@@ -134,6 +187,17 @@ async def _proxy(request: Request, target: dict[str, Any], path: str, base: str,
     out.update(headers)
     media = (upstream.headers.get("content-type") or "").split(";")[0].strip().lower()
     return _shaped(upstream.content, media, base, out, upstream.status_code, content_type=upstream.headers.get("content-type"))
+
+
+def _is_our_sign_in(request: Request, value: str) -> bool:
+    token = value.split(" ", 1)[1].strip() if value.lower().startswith("bearer ") else ""
+    if not token:
+        return False
+    try:
+        decode_access_token(token, request.app.state.jwt_secret, request.app.state.settings)
+    except AuthenticationError:
+        return False
+    return True
 
 
 def _shaped(data: bytes, media: str, base: str, headers: dict[str, str], status: int,

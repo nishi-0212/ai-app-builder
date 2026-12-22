@@ -3,9 +3,11 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { ErrorNote, Note, Progress, Spinner } from './ui.jsx'
 import { Icon } from './icons.jsx'
+import { LiveLog } from './Busy.jsx'
+import { clock, useElapsed } from './fx.jsx'
 
 // How long a web app started from here keeps running (the server stops it after this).
-const EXPLORE_SECONDS = 15 * 60
+const EXPLORE_SECONDS = 30 * 60
 // The opened app runs as a separate, unknown site: it can't see this app's sign-in.
 const SANDBOX = 'allow-scripts allow-forms allow-popups allow-modals allow-downloads'
 
@@ -32,6 +34,7 @@ export function ExploreApp({ projectId }) {
 
   // While a web app starts or runs, follow it: open it once it answers, close the frame when it stops.
   const webRunning = flow?.web && flow.kind === 'run' && !flow.done
+  const startElapsed = useElapsed(Boolean(webRunning && !status?.listening))
   const live = status?.active?.kind === 'run' && status.preview_url
   useEffect(() => {
     if (!webRunning && !live) return undefined
@@ -123,19 +126,26 @@ export function ExploreApp({ projectId }) {
           {open && info.static_url && <button className="ghost" onClick={() => setOpen(null)}>Close</button>}
         </div>
       </div>
-      {otherRun && !busy && <Note kind="info">Something else is running for this project right now ({status.active.kind}). Try again when it finishes.</Note>}
+      {otherRun && !busy && <Note kind="info">Something else is running for this project right now (see “Running now” at the top of the page). Stop it there, or try again when it finishes.</Note>}
       <ErrorNote error={error} />
 
       {flow?.kind === 'install' && !flow.done && <Progress key={flow.job} jobId={flow.job} kind="install" title="Getting the app ready" onDone={finished} />}
       {flow?.kind === 'run' && flow.web && !flow.done && (
         <>
-          {!open && <Note kind="info">{status?.listening ? 'Your app is up. Opening it…' : 'Starting your app… this usually takes a few seconds.'}</Note>}
+          {!open && (
+            <Note kind="info"><span>{status?.listening ? 'Your app is up. Opening it…'
+              : `Starting your app… (${clock(startElapsed)}) On the free server this can take a minute or two; the latest lines it printed are below.`}</span>
+              {!status?.listening && <LiveLog jobId={flow.job} />}</Note>
+          )}
           <WatchRun jobId={flow.job} onDone={finished} />
         </>
       )}
       {flow?.kind === 'run' && flow.web && flow.done && !open && <RunEnded projectId={projectId} executionId={flow.exec} />}
 
       {open && <AppFrame url={open} />}
+      {open && !info.static_url && (live || webRunning) && (status?.active?.job_id || flow?.job) && (
+        <AskToFixRunning projectId={projectId} jobId={status?.active?.job_id || flow?.job} />
+      )}
 
       {!info.static_url && !info.web_app && cli.length > 0 && (
         <>
@@ -157,6 +167,31 @@ export function ExploreApp({ projectId }) {
       {!info.static_url && !info.web_app && !cli.length && (
         <p className="muted small">You can still read the code, or <Link to={`/projects/${projectId}/change`}>ask for a change</Link>.</p>
       )}
+    </div>
+  )
+}
+
+// While the app runs: if a page shows an error, hand the AI what the app printed (the error is in there).
+function AskToFixRunning({ projectId, jobId }) {
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const ask = async () => {
+    setBusy(true)
+    let printed = ''
+    try {
+      const events = await api(`/api/jobs/${jobId}/logs`)
+      printed = events.map((e) => e.message).join('\n').slice(-3500)
+    } catch { /* still ask, without the output */ }
+    navigate(`/projects/${projectId}/change`, { state: { request:
+      'When I use the running app, something goes wrong (for example a page shows "Internal Server Error" or does not load). '
+      + 'Find the cause in what the app printed below and fix it, so every page works. Use the current API of each '
+      + 'library (the newest versions are installed). The same mistake is often repeated in other files: fix it '
+      + 'everywhere in the project, not only where the error points.\n\nWhat the app printed (last lines):\n' + (printed || '(nothing yet)') } })
+  }
+  return (
+    <div className="row">
+      <span className="muted small">Something not working, like an error page?</span>
+      <button className="ghost small" disabled={busy} onClick={ask}><Icon name="edit" size={13} />{busy ? 'One moment…' : 'Ask the AI to fix it'}</button>
     </div>
   )
 }
@@ -207,7 +242,8 @@ function RunEnded({ projectId, executionId, cli = false }) {
   // Turn the crash into a change request; the fix is shown for review before anything is applied.
   const askToFix = () => navigate(`/projects/${projectId}/change`, { state: { request:
     `When I ${cli ? 'run' : 'start'} the app, it stops with the error below. Find the cause and fix it so the app ${cli ? 'runs' : 'starts'} `
-    + 'without errors. If a package is missing from the dependency file, add it there.\n\nWhat it printed (last lines):\n'
+    + 'without errors. If a package is missing from the dependency file, add it there. If the same mistake appears in '
+    + 'other files, fix it there too.\n\nWhat it printed (last lines):\n'
     + output.slice(-3000) } })
   const fixButton = failed && output && (
     <div className="row"><button className="primary" onClick={askToFix}><Icon name="edit" size={13} />Ask the AI to fix this</button>

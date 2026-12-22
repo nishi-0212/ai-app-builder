@@ -904,3 +904,13 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .setup-steps summary { cursor: pointer; font-weight: 600; }
 .setup-steps ol { margin: 8px 0 6px; padding-left: 20px; display: grid; gap: 6px; }
 .setup-steps code { word-break: break-all; }
+
+/* "Running now" bar on project pages, and the live log while an app starts */
+.busy-banner { display: grid; gap: 6px; margin: 0 0 12px; }
+.busy-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px;
+  background: color-mix(in srgb, #F27652 10%, transparent); font-size: 14px; }
+.busy-row > span:nth-child(2) { flex: 1; min-width: 200px; }
+.busy-dot { width: 8px; height: 8px; border-radius: 50%; background: #F27652; animation: busy-pulse 1.2s ease-in-out infinite; }
+@keyframes busy-pulse { 50% { opacity: .35 } }
+@media (prefers-reduced-motion: reduce) { .busy-dot { animation: none } }
+.terminal.small-log { max-height: 140px; overflow: auto; font-size: 12px; margin: 8px 0 0; }

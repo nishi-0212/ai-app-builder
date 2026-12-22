@@ -40,3 +40,9 @@ def test_session_middleware_gets_itsdangerous(tmp_path):
     _write(tmp_path, {"requirements.txt": "fastapi\nuvicorn\n",
                       "main.py": "from starlette.middleware.sessions import SessionMiddleware\n"})
     assert detect_components(tmp_path)[0].forgotten == ["itsdangerous"]
+
+
+def test_templates_get_jinja2(tmp_path):
+    _write(tmp_path, {"requirements.txt": "fastapi\n",
+                      "main.py": "from fastapi.templating import Jinja2Templates\nt = Jinja2Templates('templates')\n"})
+    assert detect_components(tmp_path)[0].forgotten == ["jinja2"]

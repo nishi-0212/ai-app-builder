@@ -140,6 +140,9 @@ def test_a_running_web_app_is_reached_through_the_preview(server_env: Env) -> No
         data = server_env.client.get(url + "api/hello", headers={**server_env.headers, "Cookie": "session=1"})
         assert data.json() == {"hello": "world", "cookie": None, "auth": None}  # the user's sign-in never reaches it
         assert "set-cookie" not in data.headers and data.headers["access-control-allow-origin"] == "*"
+        # The app's own cookie (set above) and its own login header are kept, so signing in inside the app works.
+        again = server_env.client.get(url + "api/hello", headers={"Authorization": "Bearer the-apps-own-token"})
+        assert again.json() == {"hello": "world", "cookie": "a=b", "auth": "Bearer the-apps-own-token"}
 
         go = server_env.client.get(url + "go", follow_redirects=False)
         assert go.status_code == 302 and go.headers["location"] == url + "done"
@@ -179,3 +182,26 @@ def test_the_api_cors_rules_do_not_block_the_preview_page(static_env: Env) -> No
     assert "content-type" in pre.headers["access-control-allow-headers"]
     api = static_env.client.options("/api/projects", headers={"Origin": "null", "Access-Control-Request-Method": "GET"})
     assert api.headers.get("access-control-allow-origin") != "*"  # the API itself stays closed to other sites
+
+
+def test_an_app_with_nothing_at_its_root_opens_its_start_page(tmp_path: Path, fake_ai: FakeAI, monkeypatch) -> None:
+    from fastapi.responses import HTMLResponse
+
+    from app.api import preview as preview_api
+
+    env = make_env(tmp_path, fake_ai, STATIC_FILES)
+    try:
+        monkeypatch.setattr(preview_api, "_target", lambda *a: {"port": 1, "keep_prefix": False, "static": None})
+        found = {"docs"}
+
+        async def fake_proxy(request, target, path, base, headers, project_id, *, probe=False):
+            return HTMLResponse("ok" if path in found else "nope", status_code=200 if path in found else 404)
+
+        monkeypatch.setattr(preview_api, "_proxy", fake_proxy)
+        url = env.get("preview")["static_url"]
+        opened = env.client.get(url, follow_redirects=False)
+        assert opened.status_code == 307 and opened.headers["location"] == url + "docs"
+        found.clear()
+        assert env.client.get(url, follow_redirects=False).status_code == 404  # nothing anywhere: the app's own answer
+    finally:
+        env.client.__exit__(None, None, None)
