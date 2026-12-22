@@ -27,6 +27,7 @@ from app.services.modification.modification_service import ModificationService
 from app.services.jobs.job_store import JobStore
 from app.services.jobs.runner import LocalJobRunner
 from app.services.llm import local_settings as local_ai_settings
+from app.services.project_paths import repair_moved_projects
 from app.services.llm.provider_manager import ProviderManager, build_provider_manager
 from app.services.llm.usage_tracker import UsageTracker
 
@@ -76,6 +77,7 @@ def create_app(
     # Executions get their own concurrency limit: a long-running app must not block AI generation jobs.
     execution_runner = LocalJobRunner(job_store, max_concurrency=settings.execution_max_concurrent)
     execution_service = ExecutionService(settings, db, job_store, execution_runner, DockerManager(settings))
+    repair_moved_projects(db, settings)  # the app's folder may have been renamed or moved since the last start
     # Work left running by a previous process can never finish: report it honestly.
     interrupted = (job_store.recover_interrupted() + generation_service.recover_interrupted()
                    + github_service.recover_interrupted() + modification_service.recover_interrupted()
