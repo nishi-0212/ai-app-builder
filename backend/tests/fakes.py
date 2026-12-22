@@ -68,6 +68,8 @@ TOGETHER_MODELS = [  # Together answers with a bare list
      "pricing": {"hourly": 0, "input": 0, "output": 0, "base": 0, "finetune": 0}},
     {"id": "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", "type": "chat",
      "pricing": {"hourly": 0, "input": 0.27, "output": 0.85, "base": 0, "finetune": 0}},
+    {"id": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "type": "chat", "context_length": 1048576,
+     "pricing": {"hourly": 0, "input": 0.24, "output": 0.96, "base": 0, "finetune": 0}},
     {"id": "black-forest-labs/FLUX.1-schnell-Free", "type": "image", "pricing": {"input": 0, "output": 0}},
     # listed at zero but with no per-request price at all (dedicated servers only): never "free"
     {"id": "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP4", "type": "chat",

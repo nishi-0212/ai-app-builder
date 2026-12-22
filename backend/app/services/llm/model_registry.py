@@ -71,7 +71,7 @@ class ModelRegistry:
             if not refresh and (models := self.cached(provider)) is not None:
                 return models
             models = await self._providers[provider].list_models()
-            models.sort(key=lambda m: (not is_preferred(m.id, self._preferred), *rank_key(provider, m.id)))
+            models.sort(key=lambda m: (not m.is_free, not is_preferred(m.id, self._preferred), *rank_key(provider, m.id)))
             self._cache[provider] = (self._clock(), models)
             return models
 

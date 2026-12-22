@@ -5,6 +5,8 @@ MOCKED: the AI services' HTTP answers (tests/fakes.py). Real: routing, filtering
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -16,7 +18,7 @@ from app.services.llm.base_provider import ChatMessage, CompletionRequest
 from app.services.llm.model_registry import is_preferred
 from app.services.llm.provider_manager import AIContext
 from tests.conftest import build_manager, make_settings, register_and_login
-from tests.fakes import FakeAI, error_response
+from tests.fakes import TOGETHER_MODELS, FakeAI, error_response
 
 REQ = CompletionRequest(messages=[ChatMessage(role="user", content="say hi")], max_output_tokens=32)
 TOGETHER_KEY = "tg-test-key-" + "z" * 30
@@ -43,6 +45,43 @@ async def test_together_asking_for_payment_moves_on_to_the_next_free_service(tmp
     result = await manager.complete(REQ)
     assert result.provider == "groq"
     assert len(fake_ai.completion_requests("together")) == 1  # not retried
+
+
+@pytest.mark.anyio
+async def test_together_paid_models_are_used_only_when_named_by_the_owner(tmp_path, db, fake_ai):
+    paid = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    fp4 = "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP4"  # rented-server only: no per-request price
+    manager = build_manager(make_settings(tmp_path, together_api_key=TOGETHER_KEY, ai_provider_priority="together",
+                                          together_paid_models=f"{paid},{fp4}"), db, fake_ai)
+    models = await manager.registry.get_models("together")
+    assert [(m.id, m.is_free) for m in models] == [  # free first, the paid one after; the FP4 one never
+        ("meta-llama/Llama-3.3-70B-Instruct-Turbo-Free", True), (paid, False)]
+    result = await manager.complete(REQ, AIContext(provider="together", model=paid))
+    assert result.model == paid
+    assert json.loads(fake_ai.completion_requests("together")[0].content)["model"] == paid
+
+
+@pytest.mark.anyio
+async def test_a_free_service_is_used_before_an_allowed_paid_model(tmp_path, db, fake_ai):
+    paid = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    fake_ai.models_outcome["together"] = httpx.Response(200, json=[m for m in TOGETHER_MODELS if m["id"] == paid])
+    manager = build_manager(make_settings(tmp_path, together_api_key=TOGETHER_KEY, together_paid_models=paid,
+                                          ai_provider_priority="together,groq"), db, fake_ai)
+    assert (await manager.complete(REQ)).provider == "groq"  # Together comes first, but has no free model
+    assert fake_ai.completion_requests("together") == []
+
+
+@pytest.mark.anyio
+async def test_an_allowed_paid_model_is_the_last_resort(tmp_path, db, fake_ai):
+    paid = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    fake_ai.models_outcome["together"] = httpx.Response(200, json=[m for m in TOGETHER_MODELS if m["id"] == paid])
+    manager = build_manager(make_settings(tmp_path, together_api_key=TOGETHER_KEY, together_paid_models=paid,
+                                          ai_provider_priority="together,groq"), db, fake_ai)
+    fake_ai.queue("groq", error_response(402, "quota"), error_response(402, "quota"), error_response(402, "quota"))
+    result = await manager.complete(REQ)
+    assert (result.provider, result.model) == ("together", paid)
+    groq_first = fake_ai.requests.index(fake_ai.completion_requests("groq")[0])
+    assert groq_first < fake_ai.requests.index(fake_ai.completion_requests("together")[0])
 
 
 @pytest.mark.anyio

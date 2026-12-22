@@ -135,6 +135,9 @@ class Settings(BaseSettings):
     together_api_key: SecretStr | None = None
     together_base_url: str = "https://api.together.xyz/v1"
     together_default_model: str = ""
+    # Paid Together models the owner has chosen to allow, by exact name (empty = free models only). Each must have a
+    # pay-per-request price; the daily request budget still applies.
+    together_paid_models: CsvList = Field(default_factory=list)
 
     # Another AI on this computer with an OpenAI-compatible server (LM Studio, llama.cpp, Jan, vLLM, LocalAI...).
     localai_enabled: bool = True
@@ -234,7 +237,7 @@ class Settings(BaseSettings):
 
     # ---- validators ------------------------------------------------------------
     @field_validator("cors_origins", "gemini_allowed_model_patterns", "ai_preferred_model_patterns",
-                     "nvidia_allowed_model_patterns", mode="before")
+                     "nvidia_allowed_model_patterns", "together_paid_models", mode="before")
     @classmethod
     def _csv(cls, value: object) -> object:
         return _split_csv(value)

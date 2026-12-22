@@ -145,6 +145,10 @@ class BaseProvider(ABC):
     def is_configured(self) -> bool:
         """True when credentials/endpoint are present (not that it is reachable)."""
 
+    def allows_paid_models(self) -> bool:
+        """True only when the owner has named paid models for this service; they are tried after every free one."""
+        return False
+
     @property
     @abstractmethod
     def base_url(self) -> str: ...

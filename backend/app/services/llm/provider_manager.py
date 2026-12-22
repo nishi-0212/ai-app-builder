@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 RETRY, NEXT_MODEL, NEXT_PROVIDER = "retry", "next_model", "next_provider"
+PAID_PASS = "(paid models allowed by the owner)"  # tried only after every free candidate
 
 PROVIDER_CLASSES: dict[str, type[BaseProvider]] = {
     "gemini": GeminiProvider,
@@ -324,6 +325,9 @@ class ProviderManager:
                 skipped.append(_Attempt(name, model, ErrorKind.BUDGET_EXCEEDED, "skipped: daily application budget reached"))
             else:
                 candidates.append((name, model))
+        # Paid models the owner allowed by name come last, after every free model of every service.
+        candidates += [(name, PAID_PASS) for name, model in list(candidates)
+                       if model is None and self.providers[name].allows_paid_models()]
         return candidates, skipped
 
     def _backoff(self, attempt: int) -> float:
@@ -388,15 +392,24 @@ class ProviderManager:
     async def _models_to_try(self, name: str, wanted: str | None) -> list[str]:
         """The resolved model first; if the caller did not pin a model, a few
         alternative free models of the same provider as fallbacks."""
+        if wanted == PAID_PASS:
+            paid = [m.id for m in await self.registry.get_models(name) if not m.is_free]
+            usable = [m for m in paid if self.cooldown_remaining(name, m) == 0]
+            if not usable:
+                raise ProviderError(name, ErrorKind.MODEL_NOT_FOUND, "no allowed paid model is usable right now")
+            return usable[: self.settings.ai_max_models_per_provider]
         first = await self._resolve(name, wanted)
-        if wanted:
+        if wanted:  # picked by name (in Settings): used as chosen
             if (remaining := self.cooldown_remaining(name, first)) > 0:
                 raise ProviderError(
                     name, ErrorKind.RATE_LIMITED, f"model {first} is cooling down for {remaining:.0f}s",
                     retry_after=remaining,
                 )
             return [first]
-        ordered = [first] + [m.id for m in await self.registry.get_models(name) if m.id != first]
+        free = [m.id for m in await self.registry.get_models(name) if m.is_free]
+        if not free:
+            raise ProviderError(name, ErrorKind.MODEL_NOT_FOUND, "no free models right now")
+        ordered = ([first] if first in free else []) + [m for m in free if m != first]
         usable = [m for m in ordered if self.cooldown_remaining(name, m) == 0]
         if not usable:
             raise ProviderError(name, ErrorKind.RATE_LIMITED, "all free models of this provider are cooling down")
