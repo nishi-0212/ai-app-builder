@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+
+class UserCredentials(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def _normalise(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class UserRegister(UserCredentials):
+    pass
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=1, max_length=256)
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: str
+    status: str
+    is_admin: bool
+    created_at: datetime
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: UserOut
+
+
+class ProviderUsage(BaseModel):
+    provider: str
+    requests: int
+    successful: int
+    failed: int
+    input_tokens: int
+    output_tokens: int
+    requests_today: int
+
+
+class LimitStatus(BaseModel):
+    limit: int
+    used: int
+    remaining: int
+
+
+class UsageOut(BaseModel):
+    period_days: int
+    since: datetime
+    total_requests: int
+    requests_today: int
+    input_tokens: int
+    output_tokens: int
+    by_provider: list[ProviderUsage]
+    limits: dict[str, LimitStatus]
+    note: str = "Limits are application settings, not guaranteed provider quotas."

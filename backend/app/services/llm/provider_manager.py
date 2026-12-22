@@ -1,0 +1,608 @@
+"""The single entry point for all AI calls.
+
+Generation/modification services talk ONLY to ``ProviderManager``; they never
+call a provider directly. The manager is responsible for:
+
+* ordering providers by configurable priority, honouring a user's selection;
+* local-only routing for sensitive work (no external provider is contacted);
+* application-level daily request budgets that protect free quotas;
+* bounded retries with exponential backoff + jitter (never infinite);
+* rate-limit detection, honouring Retry-After, and per-provider cooldowns;
+* falling through to the next provider (if fallback is allowed);
+* recording every request actually sent (success or failure) for usage tracking;
+* structured JSON output with schema validation and a bounded repair loop;
+* streaming, with fallback allowed only before the first token is emitted.
+
+It never reports success unless a provider returned a usable response.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, replace
+from typing import Any, Generic, TypeVar
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from app.core.config import Settings
+from app.core.exceptions import (
+    AIResponseError,
+    AIUnavailableError,
+    ModelNotAvailableError,
+    ProviderNotAvailableError,
+)
+from app.services.llm.base_provider import (
+    RETRYABLE_KINDS,
+    BaseProvider,
+    ChatMessage,
+    CompletionRequest,
+    CompletionResult,
+    ErrorKind,
+    ModelInfo,
+    ProviderError,
+    ProviderHealth,
+    TokenUsage,
+)
+from app.services.llm.gemini_provider import GeminiProvider
+from app.services.llm.groq_provider import GroqProvider
+from app.services.llm.json_utils import extract_json
+from app.services.llm.model_registry import ModelRegistry
+from app.services.llm.ollama_provider import OllamaProvider
+from app.services.llm.openrouter_provider import OpenRouterProvider
+from app.services.llm.usage_tracker import UsageTracker
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T", bound=BaseModel)
+
+RETRY, NEXT_MODEL, NEXT_PROVIDER = "retry", "next_model", "next_provider"
+
+PROVIDER_CLASSES: dict[str, type[BaseProvider]] = {
+    "gemini": GeminiProvider,
+    "groq": GroqProvider,
+    "ollama": OllamaProvider,
+    "openrouter": OpenRouterProvider,
+}
+
+
+@dataclass(frozen=True)
+class AIContext:
+    """Who is asking, why, and under which routing constraints."""
+
+    user_id: int | None = None
+    project_id: int | None = None
+    purpose: str = "general"
+    provider: str | None = None  # preferred provider (tried first)
+    model: str | None = None  # preferred model on that provider
+    local_only: bool = False  # True => only local providers (e.g. private code without consent)
+    allow_fallback: bool | None = None  # None => settings.ai_allow_fallback
+
+
+@dataclass
+class StructuredResult(Generic[T]):
+    data: T
+    result: CompletionResult
+    attempts: int
+
+
+@dataclass
+class _Attempt:
+    provider: str
+    model: str | None
+    error_kind: str
+    message: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"provider": self.provider, "model": self.model, "error_kind": self.error_kind, "message": self.message}
+
+
+class ProviderManager:
+    def __init__(
+        self,
+        settings: Settings,
+        providers: dict[str, BaseProvider],
+        usage: UsageTracker | None = None,
+        *,
+        sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.settings = settings
+        self.providers = providers
+        self.usage = usage
+        self.registry = ModelRegistry(providers, settings.ai_model_cache_ttl_seconds, clock)
+        self._sleep = sleep
+        self._clock = clock
+        self._cooldown_until: dict[str, float] = {}
+        self._cooldown_reason: dict[str, str] = {}
+        self._health_cache: dict[str, tuple[float, ProviderHealth]] = {}
+
+    # ---- provider bookkeeping ------------------------------------------------------
+    @property
+    def priority(self) -> list[str]:
+        """Providers eligible for automatic routing, in priority order."""
+        return [name for name in self.settings.ai_provider_priority if name in self.providers]
+
+    def all_provider_names(self) -> list[str]:
+        ordered = self.priority
+        return ordered + [name for name in self.providers if name not in ordered]
+
+    def get(self, name: str) -> BaseProvider:
+        provider = self.providers.get(name)
+        if provider is None:
+            raise ProviderNotAvailableError(f"Unknown provider '{name}'", details={"known": list(self.providers)})
+        return provider
+
+    # Cooldown keys are either "<provider>" (whole provider) or "<provider>::<model>".
+    @staticmethod
+    def _model_key(name: str, model: str) -> str:
+        return f"{name}::{model}"
+
+    def _remaining(self, key: str) -> float:
+        return max(0.0, self._cooldown_until.get(key, 0.0) - self._clock())
+
+    def cooldown_remaining(self, name: str, model: str | None = None) -> float:
+        """Provider-wide cooldown, or (if model given) the larger of provider and model cooldown."""
+        remaining = self._remaining(name)
+        if model is not None:
+            remaining = max(remaining, self._remaining(self._model_key(name, model)))
+        return remaining
+
+    def models_cooling_down(self, name: str) -> dict[str, float]:
+        prefix = f"{name}::"
+        return {
+            key[len(prefix):]: round(self._remaining(key), 1)
+            for key in self._cooldown_until
+            if key.startswith(prefix) and self._remaining(key) > 0
+        }
+
+    def _set_cooldown(self, key: str, seconds: float, reason: str) -> None:
+        until = self._clock() + max(1.0, seconds)
+        if until > self._cooldown_until.get(key, 0.0):
+            self._cooldown_until[key] = until
+            self._cooldown_reason[key] = reason
+            logger.warning("%s cooling down for %.0fs: %s", key, seconds, reason)
+
+    def clear_cooldown(self, name: str) -> None:
+        for key in [k for k in self._cooldown_until if k == name or k.startswith(f"{name}::")]:
+            self._cooldown_until.pop(key, None)
+            self._cooldown_reason.pop(key, None)
+
+    def daily_budget(self, name: str) -> int:
+        return int(self.settings.ai_provider_daily_request_budget.get(name, 0))
+
+    async def _used_today(self, name: str) -> int | None:
+        if self.usage is None:
+            return None
+        return await asyncio.to_thread(self.usage.provider_requests_today, name)
+
+    async def _budget_exceeded(self, name: str) -> bool:
+        budget = self.daily_budget(name)
+        if budget <= 0:
+            return False
+        used = await self._used_today(name)
+        return used is not None and used >= budget
+
+    # ---- discovery & health ---------------------------------------------------------
+    def provider_info(self) -> list[dict[str, Any]]:
+        priority = self.priority
+        return [
+            {
+                "name": name,
+                "display_name": p.display_name,
+                "is_local": p.is_local,
+                "enabled": p.enabled,
+                "configured": p.is_configured(),
+                "priority": priority.index(name) + 1 if name in priority else None,
+                "default_model": p.configured_default_model() or None,
+                "cost_note": p.cost_note,
+                "daily_request_budget": self.daily_budget(name) or None,
+            }
+            for name, p in ((n, self.providers[n]) for n in self.all_provider_names())
+        ]
+
+    async def _health(self, name: str, refresh: bool) -> ProviderHealth:
+        cached = self._health_cache.get(name)
+        if not refresh and cached and self._clock() - cached[0] < self.settings.ai_status_cache_ttl_seconds:
+            return cached[1]
+        health = await self.providers[name].check_health()
+        self._health_cache[name] = (self._clock(), health)
+        return health
+
+    async def status(self, *, refresh: bool = False) -> list[dict[str, Any]]:
+        names = self.all_provider_names()
+        healths = await asyncio.gather(*(self._health(n, refresh) for n in names))
+        info_by_name = {i["name"]: i for i in self.provider_info()}
+        result = []
+        for name, health in zip(names, healths, strict=True):
+            used = await self._used_today(name)
+            budget = self.daily_budget(name)
+            cooldown = self.cooldown_remaining(name)
+            budget_ok = budget <= 0 or used is None or used < budget
+            available = health.configured and health.reachable and health.error is None and cooldown == 0 and budget_ok
+            result.append(
+                {
+                    **info_by_name[name],
+                    "configured": health.configured,
+                    "reachable": health.reachable,
+                    "available": available,
+                    "latency_ms": health.latency_ms,
+                    "error": health.error,
+                    "error_kind": health.error_kind,
+                    "details": health.details,
+                    "checked_at": health.checked_at,
+                    "cooldown_seconds": round(cooldown, 1),
+                    "cooldown_reason": self._cooldown_reason.get(name) if cooldown else None,
+                    "models_cooling_down": self.models_cooling_down(name),
+                    "requests_today": used,
+                    "budget_exhausted": not budget_ok,
+                }
+            )
+        return result
+
+    async def list_models(self, provider: str | None = None, *, refresh: bool = False) -> list[dict[str, Any]]:
+        names = [provider] if provider else self.all_provider_names()
+        for name in names:
+            self.get(name)
+
+        async def one(name: str) -> dict[str, Any]:
+            p = self.providers[name]
+            if not p.enabled or not p.is_configured():
+                return {"provider": name, "models": [], "error": "provider not configured", "default_model": None}
+            try:
+                models = await self.registry.get_models(name, refresh=refresh)
+                default = await self.registry.resolve_model(name) if models else None
+            except ProviderError as exc:
+                return {"provider": name, "models": [], "error": exc.message, "default_model": None}
+            return {"provider": name, "models": models, "error": None, "default_model": default}
+
+        return list(await asyncio.gather(*(one(n) for n in names)))
+
+    async def validate_selection(self, provider: str, model: str) -> ModelInfo:
+        p = self.get(provider)
+        if not p.enabled or not p.is_configured():
+            raise ProviderNotAvailableError(f"Provider '{provider}' is not configured")
+        try:
+            models = await self.registry.get_models(provider, refresh=True)
+        except ProviderError as exc:
+            raise ProviderNotAvailableError(
+                f"Cannot list models for '{provider}': {exc.message}", details={"error_kind": exc.kind}
+            ) from exc
+        for info in models:
+            if info.id == model:
+                return info
+        raise ModelNotAvailableError(
+            f"Model '{model}' is not an available free model on '{provider}'",
+            details={"provider": provider, "model": model},
+        )
+
+    # ---- routing --------------------------------------------------------------------
+    async def _candidates(self, ctx: AIContext) -> tuple[list[tuple[str, str | None]], list[_Attempt]]:
+        allow_fallback = self.settings.ai_allow_fallback if ctx.allow_fallback is None else ctx.allow_fallback
+        order: list[str] = []
+        if ctx.provider:
+            self.get(ctx.provider)
+            order.append(ctx.provider)
+        if not ctx.provider or allow_fallback:
+            order += [n for n in self.priority if n not in order]
+
+        candidates: list[tuple[str, str | None]] = []
+        skipped: list[_Attempt] = []
+        for name in order:
+            provider = self.providers[name]
+            model = ctx.model if name == ctx.provider else None
+            if ctx.local_only and not provider.is_local:
+                skipped.append(_Attempt(name, model, "local_only", "skipped: request is restricted to local providers"))
+            elif not provider.enabled or not provider.is_configured():
+                skipped.append(_Attempt(name, model, ErrorKind.NOT_CONFIGURED, "skipped: not configured"))
+            elif (remaining := self.cooldown_remaining(name)) > 0:
+                skipped.append(
+                    _Attempt(name, model, "cooldown", f"skipped: cooling down for {remaining:.0f}s ({self._cooldown_reason.get(name)})")
+                )
+            elif await self._budget_exceeded(name):
+                skipped.append(_Attempt(name, model, ErrorKind.BUDGET_EXCEEDED, "skipped: daily application budget reached"))
+            else:
+                candidates.append((name, model))
+        return candidates, skipped
+
+    def _backoff(self, attempt: int) -> float:
+        base = min(self.settings.ai_backoff_max_seconds, self.settings.ai_backoff_base_seconds * (2**attempt))
+        return base * (0.5 + random.random() / 2)
+
+    def _on_error(self, name: str, model: str | None, error: ProviderError, attempt: int) -> tuple[str, float]:
+        """Decide what to do after a failed call.
+
+        Returns (action, delay) where action is one of:
+        ``retry`` (same model, after ``delay`` seconds), ``next_model`` (another
+        free model of the same provider) or ``next_provider``.
+
+        Rate limits/quotas are cooled down per model when the provider's limits
+        are per model (Gemini, Groq), otherwise for the whole provider.
+        """
+        has_retries_left = attempt < self.settings.ai_max_retries
+        kind = error.kind
+        per_model = model is not None and self.providers[name].rate_limits_per_model
+        scope_key = self._model_key(name, model) if per_model else name
+        move_on = NEXT_MODEL if per_model else NEXT_PROVIDER
+        if kind == ErrorKind.RATE_LIMITED:
+            wait = error.retry_after
+            if wait is not None and wait > self.settings.ai_max_retry_after_wait_seconds:
+                self._set_cooldown(scope_key, wait, "rate limited")
+                return move_on, 0.0
+            if not has_retries_left:
+                self._set_cooldown(scope_key, wait or self.settings.ai_rate_limit_cooldown_seconds, "rate limited")
+                return move_on, 0.0
+            return RETRY, max(0.5, wait) if wait is not None else self._backoff(attempt)
+        if kind == ErrorKind.QUOTA_EXHAUSTED:
+            self._set_cooldown(
+                scope_key, max(error.retry_after or 0.0, self.settings.ai_quota_cooldown_seconds), "quota exhausted"
+            )
+            return move_on, 0.0
+        if kind == ErrorKind.MODEL_NOT_FOUND:
+            # Providers sometimes still list models they refuse to serve (e.g. Gemini:
+            # "no longer available to new users"); park it so it isn't retried.
+            if model is not None:
+                self._set_cooldown(self._model_key(name, model), self.settings.ai_quota_cooldown_seconds, "model not available")
+            self.registry.invalidate(name)
+            return NEXT_MODEL, 0.0
+        # An overloaded (503) or hanging model rarely recovers within seconds:
+        # waiting on it again wastes the user's time, so switch model instead, and
+        # park it briefly so the next requests (e.g. the next generated file) don't
+        # spend a free-tier request rediscovering the same overload.
+        if kind == ErrorKind.TIMEOUT or (kind == ErrorKind.SERVER and error.status_code == 503):
+            if model is not None:
+                self._set_cooldown(
+                    self._model_key(name, model), self.settings.ai_overload_cooldown_seconds,
+                    "timed out" if kind == ErrorKind.TIMEOUT else "overloaded",
+                )
+            return NEXT_MODEL, 0.0
+        if kind == ErrorKind.BAD_REQUEST:
+            return NEXT_MODEL, 0.0  # often model-specific (e.g. unsupported parameter)
+        if kind in RETRYABLE_KINDS:
+            if has_retries_left:
+                return RETRY, self._backoff(attempt)
+            return (NEXT_PROVIDER if kind == ErrorKind.CONNECTION else NEXT_MODEL), 0.0
+        return NEXT_PROVIDER, 0.0  # auth, not configured, ...
+
+    async def _models_to_try(self, name: str, wanted: str | None) -> list[str]:
+        """The resolved model first; if the caller did not pin a model, a few
+        alternative free models of the same provider as fallbacks."""
+        first = await self._resolve(name, wanted)
+        if wanted:
+            if (remaining := self.cooldown_remaining(name, first)) > 0:
+                raise ProviderError(
+                    name, ErrorKind.RATE_LIMITED, f"model {first} is cooling down for {remaining:.0f}s",
+                    retry_after=remaining,
+                )
+            return [first]
+        ordered = [first] + [m.id for m in await self.registry.get_models(name) if m.id != first]
+        usable = [m for m in ordered if self.cooldown_remaining(name, m) == 0]
+        if not usable:
+            raise ProviderError(name, ErrorKind.RATE_LIMITED, "all free models of this provider are cooling down")
+        return usable[: self.settings.ai_max_models_per_provider]
+
+    async def _record(
+        self,
+        ctx: AIContext,
+        provider: str,
+        model: str,
+        *,
+        usage: TokenUsage | None = None,
+        latency_ms: int | None = None,
+        error: ProviderError | None = None,
+    ) -> None:
+        if self.usage is None:
+            return
+        if error is None:
+            status = "success"
+        elif error.kind in (ErrorKind.RATE_LIMITED, ErrorKind.QUOTA_EXHAUSTED):
+            status = "rate_limited"
+        else:
+            status = "error"
+        await asyncio.to_thread(
+            self.usage.record,
+            provider=provider,
+            model=model,
+            status=status,
+            user_id=ctx.user_id,
+            project_id=ctx.project_id,
+            purpose=ctx.purpose,
+            input_tokens=usage.input_tokens if usage else None,
+            output_tokens=usage.output_tokens if usage else None,
+            latency_ms=latency_ms,
+            error_kind=str(error.kind) if error else None,
+            error_message=error.message if error else None,
+        )
+
+    async def _resolve(self, name: str, model: str | None) -> str:
+        try:
+            return await self.registry.resolve_model(name, model)
+        except ProviderError:
+            raise
+        except ModelNotAvailableError as exc:
+            raise ProviderError(name, ErrorKind.MODEL_NOT_FOUND, exc.message) from exc
+
+    def _unavailable(self, attempts: list[_Attempt], skipped: list[_Attempt]) -> AIUnavailableError:
+        if not attempts and not skipped:
+            message = "No AI provider is configured"
+        elif not attempts:
+            message = "No AI provider is currently usable"
+        else:
+            message = "All AI providers failed for this request"
+        return AIUnavailableError(
+            message,
+            details={
+                "attempts": [a.as_dict() for a in attempts],
+                "skipped": [s.as_dict() for s in skipped],
+                "hint": "Configure an API key in backend/.env or start Ollama; see GET /api/ai/status",
+            },
+        )
+
+    # ---- completion -----------------------------------------------------------------
+    async def complete(self, request: CompletionRequest, ctx: AIContext | None = None) -> CompletionResult:
+        ctx = ctx or AIContext()
+        candidates, skipped = await self._candidates(ctx)
+        attempts: list[_Attempt] = []
+        for name, wanted_model in candidates:
+            provider = self.providers[name]
+            try:
+                models = await self._models_to_try(name, wanted_model)
+            except ProviderError as exc:
+                attempts.append(_Attempt(name, wanted_model, exc.kind, exc.message))
+                continue
+            action = NEXT_MODEL
+            for model in models:
+                for attempt in range(self.settings.ai_max_retries + 1):
+                    if self.cooldown_remaining(name) > 0:
+                        action = NEXT_PROVIDER
+                        break
+                    if self.cooldown_remaining(name, model) > 0:
+                        action = NEXT_MODEL
+                        break
+                    started = time.perf_counter()
+                    try:
+                        result = await provider.complete(request, model)
+                    except ProviderError as exc:
+                        latency = int((time.perf_counter() - started) * 1000)
+                        await self._record(ctx, name, model, latency_ms=latency, error=exc)
+                        attempts.append(_Attempt(name, model, exc.kind, exc.message))
+                        action, delay = self._on_error(name, model, exc, attempt)
+                        if action != RETRY:
+                            break
+                        await self._sleep(delay)
+                        continue
+                    await self._record(ctx, name, model, usage=result.usage, latency_ms=result.latency_ms)
+                    return result
+                if action == NEXT_PROVIDER:
+                    break
+        raise self._unavailable(attempts, skipped)
+
+    async def complete_json(
+        self, request: CompletionRequest, schema: type[T], ctx: AIContext | None = None
+    ) -> StructuredResult[T]:
+        """Ask for JSON matching ``schema``; validate it; repair a bounded number of times."""
+        ctx = ctx or AIContext()
+        instruction = (
+            "Respond ONLY with one JSON object, without markdown fences or commentary. "
+            "It must validate against this JSON Schema:\n" + json.dumps(schema.model_json_schema())
+        )
+        messages = [ChatMessage(role="system", content=instruction), *request.messages]
+        last_error = ""
+        result: CompletionResult | None = None
+        for attempt in range(self.settings.ai_json_repair_attempts + 1):
+            current = request.model_copy(update={"messages": messages, "json_mode": True})
+            result = await self.complete(current, ctx)
+            try:
+                data = schema.model_validate(extract_json(result.text))
+                return StructuredResult(data=data, result=result, attempts=attempt + 1)
+            except (ValueError, ValidationError) as exc:
+                last_error = str(exc)[:1500]
+                logger.info("Structured output invalid from %s/%s: %s", result.provider, result.model, last_error[:200])
+                messages = [
+                    *messages,
+                    ChatMessage(role="assistant", content=result.text[:8000]),
+                    ChatMessage(
+                        role="user",
+                        content=f"Your previous answer was not valid for the schema: {last_error}\n"
+                        "Return ONLY the corrected JSON object.",
+                    ),
+                ]
+                # Repair with the same provider/model that produced the answer.
+                ctx = replace(ctx, provider=result.provider, model=result.model)
+        raise AIResponseError(
+            "The AI model did not return valid structured output",
+            details={
+                "provider": result.provider if result else None,
+                "model": result.model if result else None,
+                "validation_error": last_error,
+            },
+        )
+
+    # ---- streaming --------------------------------------------------------------------
+    async def stream(self, request: CompletionRequest, ctx: AIContext | None = None) -> AsyncIterator[dict[str, Any]]:
+        """Yield events: ``start`` → ``delta``* → ``end``, or a final ``error``.
+
+        Falls back to another provider only if nothing has been emitted yet.
+        """
+        ctx = ctx or AIContext()
+        candidates, skipped = await self._candidates(ctx)
+        attempts: list[_Attempt] = []
+        for name, wanted_model in candidates:
+            provider = self.providers[name]
+            try:
+                models = await self._models_to_try(name, wanted_model)
+            except ProviderError as exc:
+                attempts.append(_Attempt(name, wanted_model, exc.kind, exc.message))
+                continue
+            action = NEXT_MODEL
+            for model in models:
+                for attempt in range(self.settings.ai_max_retries + 1):
+                    if self.cooldown_remaining(name) > 0:
+                        action = NEXT_PROVIDER
+                        break
+                    if self.cooldown_remaining(name, model) > 0:
+                        action = NEXT_MODEL
+                        break
+                    started = time.perf_counter()
+                    emitted = False
+                    parts: list[str] = []
+                    usage: TokenUsage | None = None
+                    finish: str | None = None
+                    try:
+                        async for chunk in provider.stream(request, model):
+                            if chunk.text:
+                                if not emitted:
+                                    emitted = True
+                                    yield {"type": "start", "provider": name, "model": model}
+                                parts.append(chunk.text)
+                                yield {"type": "delta", "text": chunk.text}
+                            usage = chunk.usage or usage
+                            finish = chunk.finish_reason or finish
+                        if not "".join(parts).strip():
+                            raise ProviderError(
+                                name, ErrorKind.INVALID_RESPONSE, f"empty stream (finish_reason={finish})"
+                            )
+                    except ProviderError as exc:
+                        latency = int((time.perf_counter() - started) * 1000)
+                        await self._record(ctx, name, model, latency_ms=latency, error=exc)
+                        attempts.append(_Attempt(name, model, exc.kind, exc.message))
+                        if emitted:
+                            yield {"type": "error", "code": "stream_interrupted", "message": str(exc), "partial": True}
+                            return
+                        action, delay = self._on_error(name, model, exc, attempt)
+                        if action != RETRY:
+                            break
+                        await self._sleep(delay)
+                        continue
+                    latency = int((time.perf_counter() - started) * 1000)
+                    await self._record(ctx, name, model, usage=usage, latency_ms=latency)
+                    yield {
+                        "type": "end",
+                        "provider": name,
+                        "model": model,
+                        "finish_reason": finish,
+                        "usage": (usage or TokenUsage()).model_dump(),
+                        "latency_ms": latency,
+                    }
+                    return
+                if action == NEXT_PROVIDER:
+                    break
+        error = self._unavailable(attempts, skipped)
+        yield {"type": "error", "code": error.code, "message": error.message, "details": error.details}
+
+    async def aclose(self) -> None:
+        await asyncio.gather(*(p.aclose() for p in self.providers.values()), return_exceptions=True)
+
+
+def build_provider_manager(
+    settings: Settings,
+    usage: UsageTracker | None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> ProviderManager:
+    providers = {name: cls(settings, transport=transport) for name, cls in PROVIDER_CLASSES.items()}
+    return ProviderManager(settings, providers, usage)

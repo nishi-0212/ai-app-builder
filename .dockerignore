@@ -1,0 +1,13 @@
+# Never copy secrets, local state, or dependencies into the image.
+**/.env
+backend/data/
+backend/.venv/
+**/__pycache__/
+**/.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+workspaces/
+docs/screenshots/
+**/*.db
+**/.jwt_secret
+**/.credential_key

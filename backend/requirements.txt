@@ -1,0 +1,21 @@
+# Backend dependencies (pinned; verified on Python 3.14.4 / Windows 11).
+# Later phases may add rq/redis and docker as they are implemented.
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
+SQLAlchemy==2.1.10
+alembic==1.20.1
+httpx==0.29.0
+PyJWT==2.15.1
+
+# Phase 3: repositories and code analysis
+GitPython==3.2.1               # local repository inspection (uses the Git CLI)
+tree-sitter==0.27.0            # syntax-aware parsing of JavaScript/TypeScript/JSX
+tree-sitter-javascript==0.25.0
+tree-sitter-typescript==0.23.2
+cryptography==51.0.1           # encryption of saved GitHub tokens (Fernet)
+
+# testing
+pytest==9.2.0

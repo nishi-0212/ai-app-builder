@@ -1,0 +1,32 @@
+# Local-only: the app is published on 127.0.0.1 (this computer) and nowhere else.
+#   docker compose up --build        then open http://localhost:8000
+# See docs/DEPLOYMENT.md. Do not change the port binding to 0.0.0.0 or add a public tunnel.
+services:
+  app:
+    build: .
+    image: ai-app-builder:local
+    ports:
+      - "127.0.0.1:${AIAB_PORT:-8000}:8000"
+    env_file:
+      - path: backend/.env      # AI keys stay server-side; the file is read at start, never baked into the image
+        required: false
+    environment:
+      SERVE_FRONTEND: "true"
+      DATA_DIR: /data
+      WORKSPACES_DIR: /data/workspaces
+      EXECUTION_BACKEND: host
+      # The demo auto sign-in only works for clients on the same machine as the server process,
+      # which a container never sees; create an account in the app instead.
+      DEMO_AUTO_LOGIN: "false"
+      CORS_ORIGINS: "http://localhost:${AIAB_PORT:-8000},http://127.0.0.1:${AIAB_PORT:-8000}"
+      # Ollama on this computer (optional): reachable from the container through host.docker.internal.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    volumes:
+      - aiab-data:/data
+    # Deliberately NOT mounted: /var/run/docker.sock (generated code must never control Docker).
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  aiab-data:

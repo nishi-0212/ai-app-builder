@@ -1,0 +1,22 @@
+# secrets & local state
+backend/.env
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+.jwt_secret
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# node
+node_modules/
+dist/
+
+# generated / cloned code lives outside version control
+workspaces/*
+!workspaces/.gitkeep
