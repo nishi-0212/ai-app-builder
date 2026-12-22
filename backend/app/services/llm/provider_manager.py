@@ -53,8 +53,10 @@ from app.services.llm.gemini_provider import GeminiProvider
 from app.services.llm.groq_provider import GroqProvider
 from app.services.llm.json_utils import extract_json
 from app.services.llm.model_registry import ModelRegistry
+from app.services.llm.localai_provider import LocalAIProvider
 from app.services.llm.ollama_provider import OllamaProvider
 from app.services.llm.openrouter_provider import OpenRouterProvider
+from app.services.llm.together_provider import TogetherProvider
 from app.services.llm.usage_tracker import UsageTracker
 
 logger = logging.getLogger(__name__)
@@ -66,7 +68,9 @@ RETRY, NEXT_MODEL, NEXT_PROVIDER = "retry", "next_model", "next_provider"
 PROVIDER_CLASSES: dict[str, type[BaseProvider]] = {
     "gemini": GeminiProvider,
     "groq": GroqProvider,
+    "together": TogetherProvider,
     "ollama": OllamaProvider,
+    "localai": LocalAIProvider,
     "openrouter": OpenRouterProvider,
 }
 
@@ -115,7 +119,8 @@ class ProviderManager:
         self.settings = settings
         self.providers = providers
         self.usage = usage
-        self.registry = ModelRegistry(providers, settings.ai_model_cache_ttl_seconds, clock)
+        self.registry = ModelRegistry(providers, settings.ai_model_cache_ttl_seconds, clock,
+                                      preferred=settings.ai_preferred_model_patterns)
         self._sleep = sleep
         self._clock = clock
         self._cooldown_until: dict[str, float] = {}
@@ -167,6 +172,13 @@ class ProviderManager:
             self._cooldown_until[key] = until
             self._cooldown_reason[key] = reason
             logger.warning("%s cooling down for %.0fs: %s", key, seconds, reason)
+
+    async def reset_provider(self, name: str) -> None:
+        """Forget what is known about a provider (its address changed): models, health, cooldowns, connection."""
+        self.registry.invalidate(name)
+        self._health_cache.pop(name, None)
+        self.clear_cooldown(name)
+        await self.providers[name].aclose()
 
     def clear_cooldown(self, name: str) -> None:
         for key in [k for k in self._cooldown_until if k == name or k.startswith(f"{name}::")]:
@@ -290,6 +302,8 @@ class ProviderManager:
             order.append(ctx.provider)
         if not ctx.provider or allow_fallback:
             order += [n for n in self.priority if n not in order]
+            if ctx.local_only:  # on-device work: every AI on this computer is a candidate, listed or not
+                order += [n for n, p in self.providers.items() if p.is_local and n not in order]
 
         candidates: list[tuple[str, str | None]] = []
         skipped: list[_Attempt] = []

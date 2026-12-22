@@ -873,3 +873,26 @@ html, body { overflow-x: clip; }
 }
 /* keyboard shortcuts mean nothing on a touch screen */
 @media (pointer: coarse) { .side-search kbd { display: none; } }
+
+/* ---- password boxes: show / hide ---------------------------------------------------------- */
+.password-field { position: relative; }
+.password-field input { width: 100%; padding-right: 46px; }
+.password-toggle { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); width: 38px; height: 32px; min-height: 0 !important;
+  padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); border-radius: 6px; }
+.password-toggle:hover { color: var(--text); background: var(--hover); }
+.password-toggle[aria-pressed="true"] { color: var(--accent); }
+input[aria-invalid="true"] { border-color: var(--bad); }
+.field-bad { color: var(--bad); }
+.field-ok { color: var(--ok); }
+
+/* ---- where the AI runs (Settings) ----------------------------------------------------------- */
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0 20px; }
+.mode { display: grid; gap: 6px; height: auto; text-align: left; padding: 16px 18px; border-radius: 12px; white-space: normal;
+  align-content: start; justify-content: stretch; background: var(--surface-2); }
+.mode strong { font-size: 1rem; }
+.mode-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--hover-2); color: var(--spruce-ink); }
+.mode.on { border-color: var(--spruce); background: linear-gradient(180deg, var(--spruce-soft), transparent), var(--surface-2);
+  box-shadow: 0 0 0 3px rgba(160, 190, 218, .16); }
+.mode.on .mode-icon { background: #a0beda; color: #34211b; }
+.mode:disabled { opacity: .6; cursor: not-allowed; }
+@media (max-width: 640px) { .modes { grid-template-columns: 1fr; } }

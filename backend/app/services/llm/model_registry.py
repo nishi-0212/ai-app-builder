@@ -8,6 +8,7 @@ paid model cannot be selected.
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import re
 import time
 from collections.abc import Callable
@@ -35,9 +36,16 @@ def rank_key(provider: str, model_id: str) -> tuple:
     return (penalty, -size, -version, model_id)
 
 
+def is_preferred(model_id: str, patterns: list[str] | tuple[str, ...]) -> bool:
+    lowered = model_id.lower()
+    return any(fnmatch.fnmatch(lowered, p.lower()) for p in patterns)
+
+
 class ModelRegistry:
-    def __init__(self, providers: dict[str, BaseProvider], ttl_seconds: int, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, providers: dict[str, BaseProvider], ttl_seconds: int, clock: Callable[[], float] = time.monotonic,
+                 preferred: list[str] | tuple[str, ...] = ()):
         self._providers = providers
+        self._preferred = tuple(preferred)  # e.g. Llama 4: first wherever it is offered free
         self._ttl = ttl_seconds
         self._clock = clock
         self._cache: dict[str, tuple[float, list[ModelInfo]]] = {}
@@ -63,7 +71,7 @@ class ModelRegistry:
             if not refresh and (models := self.cached(provider)) is not None:
                 return models
             models = await self._providers[provider].list_models()
-            models.sort(key=lambda m: rank_key(provider, m.id))
+            models.sort(key=lambda m: (not is_preferred(m.id, self._preferred), *rank_key(provider, m.id)))
             self._cache[provider] = (self._clock(), models)
             return models
 

@@ -15,8 +15,11 @@ def test_env_example_parses(tmp_path):
     env = tmp_path / ".env"
     shutil.copy(BACKEND_DIR / ".env.example", env)
     s = Settings(_env_file=env, data_dir=tmp_path)
-    assert s.ai_provider_priority == ["gemini", "groq", "ollama", "openrouter"]
-    assert s.ai_provider_daily_request_budget == {"gemini": 200, "groq": 500, "openrouter": 40, "ollama": 0}
+    assert s.ai_provider_priority == ["gemini", "groq", "together", "ollama", "localai", "openrouter"]
+    assert s.ai_provider_daily_request_budget == {"gemini": 200, "groq": 500, "together": 100, "openrouter": 40,
+                                                  "ollama": 0, "localai": 0}
+    assert s.ai_preferred_model_patterns == ["*llama-4*", "*llama4*"]
+    assert s.allow_local_ai_settings is None and s.local_ai_settings_editable
     assert s.gemini_api_key is None and s.jwt_secret_key is None  # empty values mean "not configured"
     assert s.cors_origins == ["http://localhost:5173", "http://127.0.0.1:5173"]
     assert s.secret_values() == []

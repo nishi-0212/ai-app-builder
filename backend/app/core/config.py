@@ -6,8 +6,8 @@ held as ``SecretStr`` so they never appear in ``repr()``/logs by accident.
 List/dict settings accept a simple comma-separated format so they are easy to
 write in a ``.env`` file on Windows, e.g.::
 
-    AI_PROVIDER_PRIORITY=gemini,groq,ollama,openrouter
-    AI_PROVIDER_DAILY_REQUEST_BUDGET=gemini=200,groq=500,openrouter=40,ollama=0
+    AI_PROVIDER_PRIORITY=gemini,groq,together,ollama,localai,openrouter
+    AI_PROVIDER_DAILY_REQUEST_BUDGET=gemini=200,groq=500,together=100,openrouter=40,ollama=0
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_DIR.parent
 
-KNOWN_PROVIDERS = ("gemini", "groq", "ollama", "openrouter")
+KNOWN_PROVIDERS = ("gemini", "groq", "together", "ollama", "localai", "openrouter")
 
 CsvList = Annotated[list[str], NoDecode]
 CsvIntMap = Annotated[dict[str, int], NoDecode]
@@ -92,12 +92,15 @@ class Settings(BaseSettings):
     # A model that answered "overloaded" (503) or timed out is skipped for this long.
     ai_overload_cooldown_seconds: float = 60.0
     ai_model_cache_ttl_seconds: int = 600
+    # Model families tried first on any service that offers them free (glob patterns, case-insensitive).
+    ai_preferred_model_patterns: CsvList = Field(default_factory=lambda: ["*llama-4*", "*llama4*"])
     ai_status_cache_ttl_seconds: int = 30
     ai_json_repair_attempts: int = Field(default=1, ge=0, le=3)
     # 0 = unlimited. These are *application* budgets protecting free quotas,
     # not the provider's real quota (which can change at any time).
     ai_provider_daily_request_budget: CsvIntMap = Field(
-        default_factory=lambda: {"gemini": 200, "groq": 500, "openrouter": 40, "ollama": 0}
+        default_factory=lambda: {"gemini": 200, "groq": 500, "together": 100, "openrouter": 40, "ollama": 0,
+                                 "localai": 0}
     )
 
     gemini_enabled: bool = True
@@ -115,6 +118,21 @@ class Settings(BaseSettings):
     ollama_enabled: bool = True
     ollama_base_url: str = "http://localhost:11434"
     ollama_default_model: str = ""
+
+    # Together AI (optional): only zero-priced models are listed and used; a 402 never falls through to paid use.
+    together_enabled: bool = True
+    together_api_key: SecretStr | None = None
+    together_base_url: str = "https://api.together.xyz/v1"
+    together_default_model: str = ""
+
+    # Another AI on this computer with an OpenAI-compatible server (LM Studio, llama.cpp, Jan, vLLM, LocalAI...).
+    localai_enabled: bool = True
+    localai_base_url: str = "http://localhost:1234/v1"
+    localai_api_key: SecretStr | None = None  # most local servers need none
+    localai_default_model: str = ""
+    # May users change the addresses of the AI on their computer from Settings? Default: yes, except in production
+    # (a hosted server must not be pointed at arbitrary addresses, and it can't reach the user's computer anyway).
+    allow_local_ai_settings: bool | None = None
 
     openrouter_enabled: bool = True
     openrouter_api_key: SecretStr | None = None
@@ -204,7 +222,7 @@ class Settings(BaseSettings):
     docker_status_cache_seconds: float = 30.0
 
     # ---- validators ------------------------------------------------------------
-    @field_validator("cors_origins", "gemini_allowed_model_patterns", mode="before")
+    @field_validator("cors_origins", "gemini_allowed_model_patterns", "ai_preferred_model_patterns", mode="before")
     @classmethod
     def _csv(cls, value: object) -> object:
         return _split_csv(value)
@@ -222,6 +240,11 @@ class Settings(BaseSettings):
                 raise ValueError("AI_PROVIDER_PRIORITY contains duplicates")
         return items
 
+    @field_validator("allow_local_ai_settings", mode="before")
+    @classmethod
+    def _empty_is_auto(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("ai_provider_daily_request_budget", mode="before")
     @classmethod
     def _budget(cls, value: object) -> object:
@@ -234,8 +257,8 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "gemini_api_key", "groq_api_key", "openrouter_api_key", "jwt_secret_key", "credential_encryption_key",
-        mode="before",
+        "gemini_api_key", "groq_api_key", "openrouter_api_key", "together_api_key", "localai_api_key", "jwt_secret_key",
+        "credential_encryption_key", mode="before",
     )
     @classmethod
     def _empty_secret_is_none(cls, value: object) -> object:
@@ -244,6 +267,12 @@ class Settings(BaseSettings):
         return value
 
     # ---- derived helpers ---------------------------------------------------------
+    @property
+    def local_ai_settings_editable(self) -> bool:
+        if self.allow_local_ai_settings is not None:
+            return self.allow_local_ai_settings
+        return self.environment != "production"
+
     @property
     def resolved_database_url(self) -> str:
         if self.database_url:
@@ -265,7 +294,8 @@ class Settings(BaseSettings):
     def secret_values(self) -> list[str]:
         """Every configured secret, used by the log redaction filter."""
         secrets = [
-            self.gemini_api_key, self.groq_api_key, self.openrouter_api_key, self.jwt_secret_key,
+            self.gemini_api_key, self.groq_api_key, self.openrouter_api_key, self.together_api_key,
+            self.localai_api_key, self.jwt_secret_key,
             self.credential_encryption_key,
         ]
         return [s.get_secret_value() for s in secrets if s is not None and s.get_secret_value()]

@@ -27,7 +27,11 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
-      - key: OLLAMA_ENABLED           # no local AI on Render
+      - key: TOGETHER_API_KEY         # optional; only zero-priced models are used
+        sync: false
+      - key: OLLAMA_ENABLED           # no local AI on Render: it can't reach the user's computer
+        value: "false"
+      - key: LOCALAI_ENABLED
         value: "false"
       - key: EXECUTION_BACKEND        # no Docker inside Render: the restricted runner is used
         value: host

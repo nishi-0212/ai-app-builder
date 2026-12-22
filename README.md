@@ -45,8 +45,28 @@ Edit `backend\.env` and add any of:
 | `GEMINI_API_KEY` | https://aistudio.google.com/apikey — use a project **without billing** to stay on the free tier |
 | `GROQ_API_KEY` | https://console.groq.com/keys |
 | `OPENROUTER_API_KEY` | https://openrouter.ai/keys (only zero-priced `:free` models are ever used) |
+| `TOGETHER_API_KEY` | https://api.together.ai/settings/api-keys. Only models Together lists at price zero are used. Together has no general free tier: when it lists none, it is skipped, and a "payment required" (402) answer is treated as "no free quota", never retried as paid use. |
 
-For local inference (no key, no data leaves the machine):
+The default order is Gemini, Groq, Together, Ollama, other local AI, then OpenRouter (`AI_PROVIDER_PRIORITY`).
+
+**Llama 4 first.** On any service that offers a Llama 4 model free, that model is tried first
+(`AI_PREFERRED_MODEL_PATTERNS=*llama-4*,*llama4*`; set it empty to switch this off). Settings shows
+whether any connected service offers it free right now. When this was written (2026-12-22), Groq's free list
+did not include Llama 4 (Groq retired it from free use in July 2026). It can always run on your own
+computer with Ollama (`ollama pull llama4`), but that needs a powerful computer.
+
+**AI on your computer.** In Settings, under *Where should the AI run?*, choose *Online AI* (the
+connected cloud services) or *AI on your computer*. With *AI on your computer*, no text or code
+leaves your machine. Two kinds are supported:
+- Ollama, at `OLLAMA_BASE_URL`, default http://localhost:11434.
+- Any OpenAI-compatible local server, at `LOCALAI_BASE_URL`, default http://localhost:1234/v1. Examples: LM Studio,
+  llama.cpp's `llama-server` (http://localhost:8080/v1), Jan or vLLM.
+
+Both addresses can be changed from Settings. They must be on this computer or the local network
+(loopback, private ranges, `*.local`, `host.docker.internal`). Internet and link-local addresses are
+refused. Changing them from Settings is switched off on a hosted server (`ENVIRONMENT=production`;
+override with `ALLOW_LOCAL_AI_SETTINGS`). A server on the internet can't reach your computer anyway,
+so on Render this option is shown as unavailable, with the reason.
 
 ```powershell
 # after installing Ollama; on 8 GB RAM prefer a small model
@@ -279,6 +299,8 @@ A user-facing React + Vite interface written in plain language, with no technica
     itself (for example client-side routing to `/about`) can leave the preview.
   - Buttons: *Rename*, *Download* (a zip of the project), and *Delete* (you type the name to
     confirm).
+- **Sign up**: you type the password twice. The account can't be created until both boxes match, and an eye
+  button shows or hides what you typed.
 - **Settings**:
   - *AI assistant*: Automatic, or one free service and model; *Keep everything on this
     computer*; *Say hello to the AI*.

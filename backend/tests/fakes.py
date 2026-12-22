@@ -21,6 +21,8 @@ HOSTS = {
     "api.groq.com": "groq",
     "openrouter.ai": "openrouter",
     "localhost": "ollama",
+    "api.together.xyz": "together",
+    "127.0.0.1": "localai",
 }
 
 GEMINI_MODELS = {
@@ -60,6 +62,15 @@ OPENROUTER_MODELS = {
     ]
 }
 
+TOGETHER_MODELS = [  # Together answers with a bare list
+    {"id": "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free", "type": "chat", "context_length": 131072,
+     "pricing": {"hourly": 0, "input": 0, "output": 0, "base": 0, "finetune": 0}},
+    {"id": "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", "type": "chat",
+     "pricing": {"hourly": 0, "input": 0.27, "output": 0.85, "base": 0, "finetune": 0}},
+    {"id": "black-forest-labs/FLUX.1-schnell-Free", "type": "image", "pricing": {"input": 0, "output": 0}},
+]
+LOCALAI_MODELS = {"object": "list", "data": [{"id": "qwen2.5-coder-7b-instruct"}, {"id": "nomic-embed-text"}]}
+
 OLLAMA_TAGS = {
     "models": [
         {"name": "qwen2.5-coder:1.5b", "model": "qwen2.5-coder:1.5b", "details": {"parameter_size": "1.5B"}},
@@ -82,6 +93,8 @@ class FakeAI:
             "groq": "Hello from Groq",
             "openrouter": "Hello from OpenRouter",
             "ollama": "Hello from Ollama",
+            "together": "Hello from Together",
+            "localai": "Hello from LM Studio",
         }
         self.queues: dict[str, list[Outcome]] = defaultdict(list)
         # Optional: compute the answer text from the request body (provider, body) -> text.
@@ -136,6 +149,10 @@ class FakeAI:
             return httpx.Response(200, json=OPENROUTER_MODELS)
         if provider == "openrouter" and path.endswith("/key"):
             return httpx.Response(200, json={"data": {"is_free_tier": True, "limit": None, "usage": 0}})
+        if provider == "together" and path.endswith("/models"):
+            return httpx.Response(200, json=TOGETHER_MODELS)
+        if provider == "localai" and path.endswith("/models"):
+            return httpx.Response(200, json=LOCALAI_MODELS)
         if provider == "ollama" and path == "/api/tags":
             return httpx.Response(200, json=OLLAMA_TAGS)
         return httpx.Response(404, json={"error": {"message": f"unknown path {path}"}})
@@ -154,7 +171,7 @@ class FakeAI:
                 ]
                 return sse(chunks)
             return httpx.Response(200, json=gemini_body(text))
-        if provider in ("groq", "openrouter"):
+        if provider in ("groq", "openrouter", "together", "localai"):
             if streaming:
                 words = text.split(" ")
                 chunks: list[dict[str, Any]] = [

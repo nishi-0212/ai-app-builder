@@ -95,3 +95,18 @@ class AITestOut(BaseModel):
     usage: TokenUsage
     latency_ms: int
     parsed_json: Any | None = None
+
+
+class LocalAIOut(BaseModel):
+    editable: bool = Field(description="Can the addresses be changed here (not on a hosted server)")
+    reason: str | None
+    ollama_url: str | None
+    localai_url: str | None
+    ollama_enabled: bool
+    localai_enabled: bool
+
+
+class LocalAIIn(BaseModel):
+    ollama_url: str | None = Field(default=None, max_length=200, description="e.g. http://localhost:11434")
+    localai_url: str | None = Field(default=None, max_length=200,
+                                    description="OpenAI-compatible server, e.g. http://localhost:1234/v1 (LM Studio)")

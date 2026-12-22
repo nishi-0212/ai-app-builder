@@ -11,6 +11,7 @@ import { DeleteDialog } from '../pages/Project.jsx'
 import { TestResult } from '../components/Testing.jsx'
 import { Review } from '../components/Changes.jsx'
 import Settings from '../pages/Settings.jsx'
+import Login from '../pages/Login.jsx'
 import { fakeApi } from './fakeApi.js'
 
 const wrap = (ui, path = '/') => render(
@@ -150,22 +151,69 @@ describe('change review', () => {
 })
 
 describe('settings', () => {
-  it('saves automatic + private mode', async () => {
+  const STATUS = { providers: [
+    { name: 'gemini', display_name: 'Google Gemini', enabled: true, configured: true, available: true, is_local: false, cooldown_seconds: 0 },
+    { name: 'together', display_name: 'Together AI', enabled: true, configured: false, available: false, is_local: false, cooldown_seconds: 0 },
+    { name: 'ollama', display_name: 'Ollama (local)', enabled: true, configured: true, available: false, is_local: true, cooldown_seconds: 0 },
+  ] }
+  it('switches to the AI on your computer and saves it', async () => {
     const calls = fakeApi({
-      'GET /api/ai/status': { providers: [
-        { name: 'gemini', display_name: 'Google Gemini', enabled: true, configured: true, available: true, is_local: false, cooldown_seconds: 0 },
-        { name: 'ollama', display_name: 'Ollama (local)', enabled: true, configured: true, available: false, is_local: true, cooldown_seconds: 0 },
-      ] },
+      'GET /api/ai/status': STATUS,
+      'GET /api/ai/models': { providers: [{ provider: 'gemini', models: [{ id: 'gemini-2.5-flash' }] }] },
+      'GET /api/ai/local': { editable: true, reason: null, ollama_url: 'http://localhost:11434', localai_url: 'http://localhost:1234/v1', ollama_enabled: true, localai_enabled: true },
       'GET /api/ai/selection': { provider: null, model: null, allow_external_providers: true },
       'PUT /api/ai/selection': (body) => body,
     })
     wrap(<Settings />, '/settings')
-    expect(await screen.findByRole('radio', { name: /Automatic/ })).toHaveAttribute('aria-checked', 'true')
-    await userEvent.click(screen.getByLabelText(/Keep everything on this computer/))
-    expect(screen.getByRole('radio', { name: /Google Gemini/ })).toBeDisabled()
-    expect(screen.getByText(/On-device AI isn't running/)).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: /Online AI/ })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: /Google Gemini/ })).toBeInTheDocument()
+    expect(await screen.findByText(/none of the connected services offers it free/)).toBeInTheDocument() // Llama 4, honestly
+    await userEvent.click(screen.getByRole('radio', { name: /AI on your computer/ }))
+    expect(screen.queryByRole('radio', { name: /Google Gemini/ })).toBeNull()
+    expect(screen.getByRole('radio', { name: /Ollama \(local\)/ })).toBeInTheDocument()
+    expect(screen.getByText(/No AI is running on your computer yet/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Ollama')).toHaveValue('http://localhost:11434')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect(calls.find((c) => c.method === 'PUT').body).toEqual({ provider: null, model: null, allow_external_providers: false })
+  })
+  it('says why the AI on your computer is unavailable on a hosted server', async () => {
+    fakeApi({
+      'GET /api/ai/status': { providers: STATUS.providers.map((p) => (p.is_local ? { ...p, enabled: false } : p)) },
+      'GET /api/ai/models': { providers: [{ provider: 'together', models: [{ id: 'meta-llama/Llama-4-Scout-Free' }] }] },
+      'GET /api/ai/local': { editable: false, reason: 'server', ollama_url: null, localai_url: null, ollama_enabled: false, localai_enabled: false },
+      'GET /api/ai/selection': { provider: null, model: null, allow_external_providers: true },
+    })
+    wrap(<Settings />, '/settings')
+    expect(await screen.findByRole('radio', { name: /AI on your computer/ })).toBeDisabled()
+    expect(screen.getByText(/runs on a server on the internet/)).toBeInTheDocument()
+    expect(await screen.findByText(/meta-llama\/Llama-4-Scout-Free on Together AI/)).toBeInTheDocument()
+  })
+})
+
+describe('sign up', () => {
+  it('asks for the password twice and can show it', async () => {
+    const calls = fakeApi({
+      'POST /api/users/register': { status: 201, body: { id: 5 } },
+      'POST /api/users/login': { access_token: 't', user: { id: 5, email: 'a@b.co' } },
+    })
+    let signedIn = null
+    render(<Login onLogin={(u) => { signedIn = u }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Create an account' }))
+    await userEvent.type(screen.getByLabelText('Email'), 'a@b.co')
+    await userEvent.type(screen.getByLabelText('Password'), 'long-enough-pass-1')
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'long-enough-pass-2')
+    expect(screen.getByText(/not the same yet/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create account' })).toBeDisabled()
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
+    await userEvent.click(screen.getAllByRole('button', { name: 'Show password' })[0])
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text')
+    expect(screen.getByLabelText('Confirm password')).toHaveAttribute('type', 'text')
+    await userEvent.clear(screen.getByLabelText('Confirm password'))
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'long-enough-pass-1')
+    expect(screen.getByText(/passwords match/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    await waitFor(() => expect(signedIn?.id).toBe(5))
+    expect(calls.find((c) => c.path === '/api/users/register').body).toEqual({ email: 'a@b.co', password: 'long-enough-pass-1' })
   })
 })

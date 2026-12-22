@@ -26,6 +26,7 @@ from app.services.github.github_service import GitHubService
 from app.services.modification.modification_service import ModificationService
 from app.services.jobs.job_store import JobStore
 from app.services.jobs.runner import LocalJobRunner
+from app.services.llm import local_settings as local_ai_settings
 from app.services.llm.provider_manager import ProviderManager, build_provider_manager
 from app.services.llm.usage_tracker import UsageTracker
 
@@ -65,6 +66,7 @@ def create_app(
 
     db = Database(settings.resolved_database_url)
     usage = UsageTracker(db)
+    local_ai_settings.load(settings)  # addresses of the AI on this computer saved from Settings
     manager = provider_manager or build_provider_manager(settings, usage, transport=ai_transport)
     job_store = JobStore(db)
     runner = LocalJobRunner(job_store, max_concurrency=settings.max_concurrent_generation_jobs)
