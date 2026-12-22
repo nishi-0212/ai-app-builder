@@ -22,6 +22,7 @@ HOSTS = {
     "openrouter.ai": "openrouter",
     "localhost": "ollama",
     "api.together.xyz": "together",
+    "integrate.api.nvidia.com": "nvidia",
     "127.0.0.1": "localai",
 }
 
@@ -69,6 +70,10 @@ TOGETHER_MODELS = [  # Together answers with a bare list
      "pricing": {"hourly": 0, "input": 0.27, "output": 0.85, "base": 0, "finetune": 0}},
     {"id": "black-forest-labs/FLUX.1-schnell-Free", "type": "image", "pricing": {"input": 0, "output": 0}},
 ]
+NVIDIA_MODELS = {"object": "list", "data": [
+    {"id": "meta/llama-3.3-70b-instruct"}, {"id": "meta/llama-4-maverick-17b-128e-instruct"},
+    {"id": "nvidia/nv-embedqa-e5-v5"}, {"id": "meta/llama-guard-4-12b"}, {"id": "black-forest-labs/flux.1-dev"},
+    {"id": "meta/llama-3.2-90b-vision-instruct"}]}
 LOCALAI_MODELS = {"object": "list", "data": [{"id": "qwen2.5-coder-7b-instruct"}, {"id": "nomic-embed-text"}]}
 
 OLLAMA_TAGS = {
@@ -94,6 +99,7 @@ class FakeAI:
             "openrouter": "Hello from OpenRouter",
             "ollama": "Hello from Ollama",
             "together": "Hello from Together",
+            "nvidia": "Hello from NVIDIA",
             "localai": "Hello from LM Studio",
         }
         self.queues: dict[str, list[Outcome]] = defaultdict(list)
@@ -151,6 +157,8 @@ class FakeAI:
             return httpx.Response(200, json={"data": {"is_free_tier": True, "limit": None, "usage": 0}})
         if provider == "together" and path.endswith("/models"):
             return httpx.Response(200, json=TOGETHER_MODELS)
+        if provider == "nvidia" and path.endswith("/models"):
+            return httpx.Response(200, json=NVIDIA_MODELS)
         if provider == "localai" and path.endswith("/models"):
             return httpx.Response(200, json=LOCALAI_MODELS)
         if provider == "ollama" and path == "/api/tags":
@@ -171,7 +179,7 @@ class FakeAI:
                 ]
                 return sse(chunks)
             return httpx.Response(200, json=gemini_body(text))
-        if provider in ("groq", "openrouter", "together", "localai"):
+        if provider in ("groq", "openrouter", "together", "nvidia", "localai"):
             if streaming:
                 words = text.split(" ")
                 chunks: list[dict[str, Any]] = [

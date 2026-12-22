@@ -27,6 +27,8 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
+      - key: NVIDIA_API_KEY           # optional; free for development (Llama 4)
+        sync: false
       - key: TOGETHER_API_KEY         # optional; only zero-priced models are used
         sync: false
       - key: OLLAMA_ENABLED           # no local AI on Render: it can't reach the user's computer

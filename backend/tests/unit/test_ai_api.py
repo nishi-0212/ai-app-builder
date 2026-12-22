@@ -19,7 +19,8 @@ def test_providers_listing_has_no_credentials(client):
     response = client.get("/api/ai/providers")
     assert response.status_code == 200
     # listed in priority order, then the rest (switched off or unkeyed ones too, so Settings can say why)
-    assert [p["name"] for p in response.json()] == ["gemini", "groq", "ollama", "openrouter", "together", "localai"]
+    assert [p["name"] for p in response.json()] == ["gemini", "groq", "ollama", "openrouter", "nvidia", "together",
+                                                    "localai"]
     assert_no_secrets(response.text)
 
 
@@ -29,7 +30,7 @@ def test_status(client):
     assert body["preferred_order"] == ["gemini", "groq", "ollama", "openrouter"]
     assert {p["name"]: p["available"] for p in body["providers"]} == {
         "gemini": True, "groq": True, "ollama": True, "openrouter": True,
-        "together": False,  # no key in the tests
+        "nvidia": False, "together": False,  # no key in the tests
         "localai": False}  # switched off in the tests
 
 

@@ -20,6 +20,7 @@ from tests.fakes import FakeAI, error_response
 
 REQ = CompletionRequest(messages=[ChatMessage(role="user", content="say hi")], max_output_tokens=32)
 TOGETHER_KEY = "tg-test-key-" + "z" * 30
+NVIDIA_KEY = "nvapi-test-" + "q" * 40
 
 
 @pytest.mark.anyio
@@ -137,3 +138,30 @@ def test_choosing_your_computer_requires_an_ai_on_your_computer(api):
     assert r.status_code == 200, r.text
     answer = client.post("/api/ai/test", json={"prompt": "hi"}, headers=headers).json()
     assert answer["provider"] == "localai"
+
+
+@pytest.mark.anyio
+async def test_nvidia_offers_only_listed_chat_models_with_llama_4_first(tmp_path, db, fake_ai):
+    manager = build_manager(make_settings(tmp_path, nvidia_api_key=NVIDIA_KEY, ai_provider_priority="nvidia,groq"),
+                            db, fake_ai)
+    ids = [m.id for m in await manager.registry.get_models("nvidia")]
+    assert ids == ["meta/llama-4-maverick-17b-128e-instruct", "meta/llama-3.3-70b-instruct"]  # no embed/guard/image/vision
+    result = await manager.complete(REQ)
+    assert (result.provider, result.model, result.text) == (
+        "nvidia", "meta/llama-4-maverick-17b-128e-instruct", "Hello from NVIDIA")
+    assert fake_ai.completion_requests("nvidia")[0].headers["authorization"] == f"Bearer {NVIDIA_KEY}"
+
+
+@pytest.mark.anyio
+async def test_nvidia_asking_for_payment_moves_on(tmp_path, db, fake_ai):
+    manager = build_manager(make_settings(tmp_path, nvidia_api_key=NVIDIA_KEY, ai_provider_priority="nvidia,groq"),
+                            db, fake_ai)
+    fake_ai.queue("nvidia", error_response(402, "Payment required"))
+    assert (await manager.complete(REQ)).provider == "groq"
+    assert len(fake_ai.completion_requests("nvidia")) == 1
+
+
+def test_nvidia_key_is_kept_out_of_logs_and_answers(tmp_path):
+    settings = make_settings(tmp_path, nvidia_api_key=NVIDIA_KEY)
+    assert NVIDIA_KEY in settings.secret_values()
+    assert NVIDIA_KEY not in repr(settings)

@@ -8,6 +8,7 @@ import { Icon } from '../components/icons.jsx'
 const ABOUT = {
   gemini: 'Google’s AI. Strong at writing code; the free tier has a daily limit.',
   groq: 'Very fast answers from open models, on a free plan.',
+  nvidia: 'NVIDIA’s model catalog, including Llama 4. Free for development, with a limit on requests per minute.',
   together: 'Open models (Llama and others). Only its zero-priced models are used; it is skipped when it has none.',
   openrouter: 'Access to several free models through one service.',
   ollama: 'Ollama on your computer. Install it from ollama.com, then download a model, e.g. “ollama pull llama3.1”.',

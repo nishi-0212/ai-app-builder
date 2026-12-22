@@ -54,6 +54,7 @@ from app.services.llm.groq_provider import GroqProvider
 from app.services.llm.json_utils import extract_json
 from app.services.llm.model_registry import ModelRegistry
 from app.services.llm.localai_provider import LocalAIProvider
+from app.services.llm.nvidia_provider import NvidiaProvider
 from app.services.llm.ollama_provider import OllamaProvider
 from app.services.llm.openrouter_provider import OpenRouterProvider
 from app.services.llm.together_provider import TogetherProvider
@@ -68,6 +69,7 @@ RETRY, NEXT_MODEL, NEXT_PROVIDER = "retry", "next_model", "next_provider"
 PROVIDER_CLASSES: dict[str, type[BaseProvider]] = {
     "gemini": GeminiProvider,
     "groq": GroqProvider,
+    "nvidia": NvidiaProvider,
     "together": TogetherProvider,
     "ollama": OllamaProvider,
     "localai": LocalAIProvider,

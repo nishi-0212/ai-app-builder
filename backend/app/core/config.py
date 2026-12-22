@@ -6,8 +6,8 @@ held as ``SecretStr`` so they never appear in ``repr()``/logs by accident.
 List/dict settings accept a simple comma-separated format so they are easy to
 write in a ``.env`` file on Windows, e.g.::
 
-    AI_PROVIDER_PRIORITY=gemini,groq,together,ollama,localai,openrouter
-    AI_PROVIDER_DAILY_REQUEST_BUDGET=gemini=200,groq=500,together=100,openrouter=40,ollama=0
+    AI_PROVIDER_PRIORITY=gemini,groq,nvidia,together,ollama,localai,openrouter
+    AI_PROVIDER_DAILY_REQUEST_BUDGET=gemini=200,groq=500,nvidia=200,together=100,openrouter=40,ollama=0
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_DIR.parent
 
-KNOWN_PROVIDERS = ("gemini", "groq", "together", "ollama", "localai", "openrouter")
+KNOWN_PROVIDERS = ("gemini", "groq", "nvidia", "together", "ollama", "localai", "openrouter")
 
 CsvList = Annotated[list[str], NoDecode]
 CsvIntMap = Annotated[dict[str, int], NoDecode]
@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     # 0 = unlimited. These are *application* budgets protecting free quotas,
     # not the provider's real quota (which can change at any time).
     ai_provider_daily_request_budget: CsvIntMap = Field(
-        default_factory=lambda: {"gemini": 200, "groq": 500, "together": 100, "openrouter": 40, "ollama": 0,
+        default_factory=lambda: {"gemini": 200, "groq": 500, "nvidia": 200, "together": 100, "openrouter": 40, "ollama": 0,
                                  "localai": 0}
     )
 
@@ -118,6 +118,16 @@ class Settings(BaseSettings):
     ollama_enabled: bool = True
     ollama_base_url: str = "http://localhost:11434"
     ollama_default_model: str = ""
+
+    # NVIDIA API catalog (optional; https://build.nvidia.com): free for development, with request-rate limits. Only
+    # chat models matching these patterns are offered (Llama 4 among them); a 402 never falls through to paid use.
+    nvidia_enabled: bool = True
+    nvidia_api_key: SecretStr | None = None
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_default_model: str = ""
+    nvidia_allowed_model_patterns: CsvList = Field(default_factory=lambda: [
+        "meta/llama-4-*", "meta/llama-3.3-*-instruct", "meta/llama-3.1-*-instruct", "openai/gpt-oss-*",
+        "qwen/qwen*-coder-*", "deepseek-ai/deepseek-*"])
 
     # Together AI (optional): only zero-priced models are listed and used; a 402 never falls through to paid use.
     together_enabled: bool = True
@@ -222,7 +232,8 @@ class Settings(BaseSettings):
     docker_status_cache_seconds: float = 30.0
 
     # ---- validators ------------------------------------------------------------
-    @field_validator("cors_origins", "gemini_allowed_model_patterns", "ai_preferred_model_patterns", mode="before")
+    @field_validator("cors_origins", "gemini_allowed_model_patterns", "ai_preferred_model_patterns",
+                     "nvidia_allowed_model_patterns", mode="before")
     @classmethod
     def _csv(cls, value: object) -> object:
         return _split_csv(value)
@@ -257,7 +268,8 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "gemini_api_key", "groq_api_key", "openrouter_api_key", "together_api_key", "localai_api_key", "jwt_secret_key",
+        "gemini_api_key", "groq_api_key", "openrouter_api_key", "together_api_key", "nvidia_api_key", "localai_api_key",
+        "jwt_secret_key",
         "credential_encryption_key", mode="before",
     )
     @classmethod
@@ -294,7 +306,7 @@ class Settings(BaseSettings):
     def secret_values(self) -> list[str]:
         """Every configured secret, used by the log redaction filter."""
         secrets = [
-            self.gemini_api_key, self.groq_api_key, self.openrouter_api_key, self.together_api_key,
+            self.gemini_api_key, self.groq_api_key, self.openrouter_api_key, self.together_api_key, self.nvidia_api_key,
             self.localai_api_key, self.jwt_secret_key,
             self.credential_encryption_key,
         ]
