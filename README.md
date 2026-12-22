@@ -45,16 +45,16 @@ Edit `backend\.env` and add any of:
 | `GEMINI_API_KEY` | https://aistudio.google.com/apikey — use a project **without billing** to stay on the free tier |
 | `GROQ_API_KEY` | https://console.groq.com/keys |
 | `OPENROUTER_API_KEY` | https://openrouter.ai/keys (only zero-priced `:free` models are ever used) |
-| `NVIDIA_API_KEY` | https://build.nvidia.com (sign in, then *Get API Key*; it starts with `nvapi-`). Free for development, with request-rate limits. Only chat models matching `NVIDIA_ALLOWED_MODEL_PATTERNS` are used, including **Llama 4** Scout and Maverick. A "payment required" answer is never retried as paid use. Note: NVIDIA's terms allow this free use for development and testing, not for production services. |
-| `TOGETHER_API_KEY` | https://api.together.ai/settings/api-keys. Only models Together lists at price zero are used. Together has no general free tier: when it lists none, it is skipped, and a "payment required" (402) answer is treated as "no free quota", never retried as paid use. |
+| `NVIDIA_API_KEY` | https://build.nvidia.com (sign in, then *Get API Key*; it starts with `nvapi-`). Free for development, with request-rate limits. Only chat models matching `NVIDIA_ALLOWED_MODEL_PATTERNS` are used (Llama 4 is first in that list, but on 2026-12-22 NVIDIA's catalog for this key had no Llama 4; it had Nemotron, Qwen, Kimi, GLM, MiniMax and Gemma). A "payment required" answer is never retried as paid use. Note: NVIDIA's terms allow this free use for development and testing, not for production services. |
+| `TOGETHER_API_KEY` | https://api.together.ai/settings/api-keys. Only Together's own free models are used: the name ends in `-Free` *and* every price is zero. A zero price alone means "rented server only", not free (on 2026-12-22 there were none). Together has no general free tier: when it lists none, it is skipped, and a "payment required" (402) answer is treated as "no free quota", never retried as paid use. |
 
 The default order is Gemini, Groq, NVIDIA, Together, Ollama, other local AI, then OpenRouter (`AI_PROVIDER_PRIORITY`).
 
 **Llama 4 first.** On any service that offers a Llama 4 model free, that model is tried first
 (`AI_PREFERRED_MODEL_PATTERNS=*llama-4*,*llama4*`; set it empty to switch this off). Settings shows
 whether any connected service offers it free right now. When this was written (2026-12-22), Groq's free list
-did not include Llama 4 (Groq retired it from free use in July 2026). NVIDIA's catalog is the free cloud route
-to Llama 4: add `NVIDIA_API_KEY`. It can always run on your own
+did not include Llama 4 (Groq retired it from free use in July 2026). Checked live on 2026-12-22 with real keys: NVIDIA, Together and OpenRouter
+offered no free Llama 4 either. The app will pick it up automatically if one of them adds it. It can always run on your own
 computer with Ollama (`ollama pull llama4`), but that needs a powerful computer.
 
 **AI on your computer.** In Settings, under *Where should the AI run?*, choose *Online AI* (the

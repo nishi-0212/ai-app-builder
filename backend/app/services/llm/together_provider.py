@@ -1,5 +1,6 @@
-"""Together AI (optional, OpenAI-compatible). Only models whose listed price is zero for every pricing component are
-offered, so a paid model can never be selected or used. A "payment required" answer (402) is reported as an exhausted
+"""Together AI (optional, OpenAI-compatible). Only Together's own free models are offered: the name ends in "-Free"
+AND every listed price is zero. A zero price alone is not enough: Together lists many models at zero that have no
+pay-per-request price at all (they run only on rented, dedicated servers), and those are never used. A "payment required" answer (402) is reported as an exhausted
 free quota; the request then moves to the next free service, never to a paid model."""
 
 from __future__ import annotations
@@ -62,7 +63,8 @@ class TogetherProvider(OpenAICompatibleProvider):
                 continue
             model_id = str(item.get("id", ""))
             kind = str(item.get("type") or "chat").lower()
-            if not model_id or kind not in _CHAT_TYPES or not is_free_pricing(item.get("pricing")):
+            if (not model_id or kind not in _CHAT_TYPES or not model_id.lower().endswith("-free")
+                    or not is_free_pricing(item.get("pricing"))):
                 continue
             models.append(ModelInfo(id=model_id, provider=self.name, display_name=item.get("display_name") or model_id,
                                     context_window=item.get("context_length"), is_free=True))

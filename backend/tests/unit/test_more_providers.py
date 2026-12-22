@@ -24,7 +24,7 @@ NVIDIA_KEY = "nvapi-test-" + "q" * 40
 
 
 @pytest.mark.anyio
-async def test_together_offers_only_zero_priced_chat_models(tmp_path, db, fake_ai):
+async def test_together_offers_only_its_named_free_chat_models(tmp_path, db, fake_ai):
     manager = build_manager(make_settings(tmp_path, together_api_key=TOGETHER_KEY,
                                           ai_provider_priority="together,groq"), db, fake_ai)
     models = await manager.registry.get_models("together")

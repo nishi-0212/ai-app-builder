@@ -8,8 +8,8 @@ import { Icon } from '../components/icons.jsx'
 const ABOUT = {
   gemini: 'Google’s AI. Strong at writing code; the free tier has a daily limit.',
   groq: 'Very fast answers from open models, on a free plan.',
-  nvidia: 'NVIDIA’s model catalog, including Llama 4. Free for development, with a limit on requests per minute.',
-  together: 'Open models (Llama and others). Only its zero-priced models are used; it is skipped when it has none.',
+  nvidia: 'NVIDIA’s model catalog (Nemotron, Qwen, Kimi and others; Llama 4 when it is offered). Free for development, with a limit on requests per minute.',
+  together: 'Open models (Llama and others). Only its own free models (named “-Free”) are used; it is skipped when it has none.',
   openrouter: 'Access to several free models through one service.',
   ollama: 'Ollama on your computer. Install it from ollama.com, then download a model, e.g. “ollama pull llama3.1”.',
   localai: 'LM Studio, llama.cpp, Jan or another AI app on your computer that offers an OpenAI-style server.',
@@ -31,9 +31,10 @@ export default function Settings() {
   )
 }
 
-function statusOf(p) {
+function statusOf(p, freeCount) {
   if (!p.enabled) return ['Switched off here', '']
   if (!p.configured) return ['Not set up', '']
+  if (p.available && freeCount === 0) return [p.is_local ? 'No models downloaded' : 'No free models right now', 'warn']
   if (p.available) return ['Connected', 'ok']
   if (p.budget_exhausted || p.cooldown_seconds > 0) return ['Resting (daily limit reached)', 'warn']
   return [p.is_local ? 'Not running' : 'Not reachable right now', 'bad']
@@ -44,6 +45,7 @@ function AISettings() {
   const [choice, setChoice] = useState(null) // { provider, model, allow_external_providers }
   const [models, setModels] = useState([])
   const [llama4, setLlama4] = useState(undefined) // [{provider, model}] once known
+  const [freeCounts, setFreeCounts] = useState({}) // provider -> number of usable free models
   const [local, setLocal] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -51,7 +53,10 @@ function AISettings() {
 
   const load = (refresh = false) => api(`/api/ai/status${refresh ? '?refresh=true' : ''}`).then((s) => setProviders(s.providers)).catch(setError)
   const findLlama4 = (refresh = false) => api(`/api/ai/models${refresh ? '?refresh=true' : ''}`)
-    .then((r) => setLlama4(r.providers.flatMap((p) => (p.models || []).filter((m) => isLlama4(m.id)).map((m) => ({ provider: p.provider, model: m.id })))))
+    .then((r) => {
+      setFreeCounts(Object.fromEntries(r.providers.filter((p) => !p.error).map((p) => [p.provider, (p.models || []).length])))
+      setLlama4(r.providers.flatMap((p) => (p.models || []).filter((m) => isLlama4(m.id)).map((m) => ({ provider: p.provider, model: m.id }))))
+    })
     .catch(() => setLlama4([]))
   useEffect(() => {
     load()
@@ -114,9 +119,9 @@ function AISettings() {
             <span className="muted small">{onDevice ? 'Uses the AI on your computer that is running.' : 'Uses the best available free service and moves to the next one when one is busy or out of free requests.'}</span>
           </button>
           {shown.map((p) => {
-            const [label, cls] = statusOf(p)
+            const [label, cls] = statusOf(p, freeCounts[p.name])
             return (
-              <button key={p.name} role="radio" aria-checked={choice.provider === p.name} disabled={!p.configured}
+              <button key={p.name} role="radio" aria-checked={choice.provider === p.name} disabled={!p.configured || freeCounts[p.name] === 0}
                 className={`choice ${choice.provider === p.name ? 'on' : ''}`} onClick={() => pick(p.name)}>
                 <strong>{p.display_name} <span className={`chip ${cls}`}>{label}</span></strong>
                 <span className="muted small">{ABOUT[p.name] || p.cost_note}</span>

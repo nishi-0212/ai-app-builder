@@ -126,8 +126,9 @@ class Settings(BaseSettings):
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     nvidia_default_model: str = ""
     nvidia_allowed_model_patterns: CsvList = Field(default_factory=lambda: [
-        "meta/llama-4-*", "meta/llama-3.3-*-instruct", "meta/llama-3.1-*-instruct", "openai/gpt-oss-*",
-        "qwen/qwen*-coder-*", "deepseek-ai/deepseek-*"])
+        "meta/llama-4-*", "meta/llama-3.3-*-instruct", "openai/gpt-oss-*", "qwen/qwen*", "deepseek-ai/deepseek-*",
+        "nvidia/nemotron-3-ultra-*", "nvidia/nemotron-3.5-lightning-*", "moonshotai/kimi-*", "z-ai/glm-*",
+        "minimaxai/minimax-*", "google/gemma-*-it"])
 
     # Together AI (optional): only zero-priced models are listed and used; a 402 never falls through to paid use.
     together_enabled: bool = True
