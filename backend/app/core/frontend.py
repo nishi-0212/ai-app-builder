@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 logger = logging.getLogger(__name__)
 
 # Paths that belong to the API or its documentation: an unknown one is a real 404, never the app page.
-_RESERVED = ("api", "docs", "redoc", "openapi.json")
+_RESERVED = ("api", "docs", "redoc", "openapi.json", "preview")
 
 
 def mount_frontend(app: FastAPI, dist_dir: Path) -> bool:

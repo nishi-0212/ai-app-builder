@@ -473,6 +473,25 @@ folder):
 - **Interactive layer** (`components/motion.jsx`): cursor-reactive dot field, cursor spotlight on cards,
   click ripples, sliding indicators, pass burst, resizable sidebar. All of it is off with reduced motion.
 
+### "Try your app" on the Overview, and npm on Render (2026-12-22, at the user's request)
+- Render fix: Node projects failed with "Node.js/npm is not installed". Debian puts npm at
+  `/usr/share/nodejs/npm/bin/npm-cli.js`, so `host_node()` now also follows the `npm` command to its real file.
+  This was checked inside the image (npm 9.2.0), and the Node install/test/fix flow passed there.
+- New: the Overview of a built app has a *Try your app* card, so you can explore the app before testing or
+  changing it. Backend: `GET /api/projects/{id}/preview`, `POST /run` with `preview=true`, `preview_url` in
+  `/status`, and the `/preview/<token>/...` route (`app/api/preview.py`, `app/services/execution/preview.py`).
+- Tests: `tests/unit/test_preview.py` (8) covers:
+  - a static site;
+  - hidden and outside files, plus forged, expired and other-user links;
+  - a real Node web app through the proxy: page, JSON, POST, redirect, no cookies or sign-in forwarded;
+  - Vite detection;
+  - CORS preflight.
+- Browser check on an isolated server (port 8011):
+  - static site: RSVP clicked twice gave "2 guests coming" (storage works in the sandbox);
+  - Node notes app: started, a note was added through its own API, then Stop closed the frame;
+  - command-line app: printed "Your list: milk eggs".
+- Backend unit suite: **385 passed**. Frontend: 12 passed. `vite build`: OK.
+
 ## Phase 9 — Deployment readiness: ✅ complete (2026-12-22); nothing deployed
 The spec forbids public deployment, so Phase 9 makes the app *ready* to deploy without changing
 the backend architecture, and deploys nothing.

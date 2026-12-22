@@ -4,6 +4,7 @@ import { api, download } from '../api.js'
 import { CodeBrowser, ErrorNote, Note, Progress, RichText, Spinner, StatusChip, isBusy } from '../components/ui.jsx'
 import { ChangeTab, HistoryTab } from '../components/Changes.jsx'
 import { TestTab } from '../components/Testing.jsx'
+import { ExploreApp } from '../components/Explore.jsx'
 import { Modal, useToast } from '../components/feedback.jsx'
 import { Cover } from '../components/fx.jsx'
 import { Icon } from '../components/icons.jsx'
@@ -155,9 +156,11 @@ function Overview({ project, onJob }) {
   useEffect(() => {
     api(isGit ? `/api/github/${project.id}/summary` : `/api/projects/${project.id}/generation`).then(setInfo).catch(setError)
   }, [project.id, project.status, isGit])
-  if (error) return <ErrorNote error={error} />
+  const explore = !isGit && project.status === 'ready' && <ExploreApp projectId={project.id} />
+  if (error) return <>{explore}<ErrorNote error={error} /></>
   if (!info) return <Spinner label="Loading…" />
-  return isGit ? <RepoOverview summary={info} projectId={project.id} /> : <AppOverview project={project} gen={info} onJob={onJob} />
+  return isGit ? <RepoOverview summary={info} projectId={project.id} />
+    : <>{explore}<AppOverview project={project} gen={info} onJob={onJob} /></>
 }
 
 function AppOverview({ project, gen, onJob }) {

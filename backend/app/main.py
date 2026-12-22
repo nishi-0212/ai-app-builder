@@ -10,7 +10,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import ai, execution, generation, github, health, jobs, modifications, projects, users
+from app.api import ai, execution, generation, github, health, jobs, modifications, preview, projects, users
 from app.core.config import Settings, get_settings
 from app.core.credentials import TokenCipher, resolve_credential_key
 from app.core.exceptions import register_exception_handlers
@@ -30,6 +30,17 @@ from app.services.llm.provider_manager import ProviderManager, build_provider_ma
 from app.services.llm.usage_tracker import UsageTracker
 
 logger = logging.getLogger(__name__)
+
+
+class _AppCORS(CORSMiddleware):
+    """The API's CORS rules; preview pages (``/preview/...``) answer their own cross-origin checks, because a
+    sandboxed app page has no origin of its own (see app/api/preview.py)."""
+
+    async def __call__(self, scope, receive, send):  # noqa: ANN001
+        if scope["type"] == "http" and scope.get("path", "").startswith("/preview/"):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 
 
 def create_app(
@@ -100,7 +111,7 @@ def create_app(
     app.state.execution_runner = execution_runner
 
     app.add_middleware(
-        CORSMiddleware,
+        _AppCORS,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
@@ -116,6 +127,7 @@ def create_app(
     app.include_router(modifications.router)
     app.include_router(execution.router)
     app.include_router(jobs.router)
+    app.include_router(preview.router)
     if settings.serve_frontend:
         mount_frontend(app, settings.frontend_dist_dir)  # last: it must never shadow an API route
     return app

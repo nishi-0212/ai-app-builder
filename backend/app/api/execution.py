@@ -88,7 +88,7 @@ async def execution_status(project_id: int, user: CurrentUser, request: Request)
         data = await asyncio.to_thread(_service(request).status, session, project)
         return ExecutionStatusOut(
             active=ExecutionSummaryOut.model_validate(data["active"]) if data["active"] else None,
-            listening=data["listening"], url=data["url"], backend=data["backend"],
+            listening=data["listening"], url=data["url"], preview_url=data["preview_url"], backend=data["backend"],
             latest={k: ExecutionSummaryOut.model_validate(v) for k, v in data["latest"].items()})
 
 

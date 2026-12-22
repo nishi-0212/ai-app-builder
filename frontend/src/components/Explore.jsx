@@ -1,0 +1,228 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api } from '../api.js'
+import { ErrorNote, Note, Progress, Spinner } from './ui.jsx'
+import { Icon } from './icons.jsx'
+
+// How long a web app started from here keeps running (the server stops it after this).
+const EXPLORE_SECONDS = 15 * 60
+// The opened app runs as a separate, unknown site: it can't see this app's sign-in.
+const SANDBOX = 'allow-scripts allow-forms allow-popups allow-modals allow-downloads'
+
+// "Try your app" on the Overview: open it (static site), start it and open it (web app), or run it with your own
+// input (command-line app). Nothing here changes the project's files.
+export function ExploreApp({ projectId }) {
+  const [info, setInfo] = useState(null)
+  const [env, setEnv] = useState(null)
+  const [status, setStatus] = useState(null)
+  const [error, setError] = useState(null)
+  const [open, setOpen] = useState(null) // the link shown in the frame
+  const [flow, setFlow] = useState(null) // { job, kind: 'install' | 'run', exec, next, web }
+  const [consent, setConsent] = useState(false)
+  const [args, setArgs] = useState('')
+  const [command, setCommand] = useState(null)
+
+  const refreshStatus = () => api(`/api/projects/${projectId}/status`).then((s) => { setStatus(s); return s })
+  useEffect(() => {
+    Promise.all([
+      api(`/api/projects/${projectId}/preview`).then(setInfo),
+      api(`/api/projects/${projectId}/environment`).then(setEnv),
+      refreshStatus().then((s) => { if (s.preview_url && s.listening) setOpen(s.preview_url) }),
+    ]).catch(setError)
+  }, [projectId])
+
+  // While a web app starts or runs, follow it: open it once it answers, close the frame when it stops.
+  const webRunning = flow?.web && flow.kind === 'run' && !flow.done
+  const live = status?.active?.kind === 'run' && status.preview_url
+  useEffect(() => {
+    if (!webRunning && !live) return undefined
+    const t = setInterval(() => refreshStatus().then((s) => {
+      if (s.preview_url && s.listening) setOpen((cur) => cur || s.preview_url)
+      if (!s.active) setOpen((cur) => (cur && info?.static_url === cur ? cur : null))
+    }).catch(() => {}), 1500)
+    return () => clearInterval(t)
+  }, [webRunning, live, projectId])
+
+  if (!info || !env) return error ? <ErrorNote error={error} /> : <div className="card"><Spinner label="Getting your app ready to open…" /></div>
+
+  const comp = env.components.find((c) => info.web_app && c.path === info.web_app.component && c.stack === info.web_app.stack) || env.components[0]
+  const cli = (comp?.commands || []).filter((c) => c.kind === 'run' && !c.server)
+  const needsHost = env.backend.requires_host_consent
+  const needsInstall = comp && comp.install_required_for.includes('run') && (!comp.installed || comp.installed.backend !== env.backend.selected)
+  const target = comp ? { component: comp.path, stack: comp.stack, allow_host_execution: consent } : null
+  const busy = flow && !flow.done
+  const otherRun = status?.active && !(flow && flow.exec === status.active.id) && !live
+
+  const run = async (body, web) => {
+    setError(null)
+    try {
+      const out = await api(`/api/projects/${projectId}/run`, { method: 'POST', body: { ...target, ...body } })
+      setFlow({ job: out.job_id, kind: 'run', exec: out.execution.id, web })
+      if (web) refreshStatus()
+    } catch (e) { setError(e) }
+  }
+  const start = async (body, web) => {
+    setError(null)
+    if (needsInstall) {
+      try {
+        const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...target, approve: true } })
+        setFlow({ job: out.job_id, kind: 'install', exec: out.execution.id, next: { body, web } })
+      } catch (e) { setError(e) }
+      return
+    }
+    run(body, web)
+  }
+  const startWeb = () => start({ command: info.web_app.command, preview: true, timeout_seconds: EXPLORE_SECONDS }, true)
+  const startCli = () => {
+    const cmd = cli.find((c) => c.key === command) || cli[0]
+    const list = args.trim() ? args.trim().match(/"[^"]*"|\S+/g).map((a) => a.replace(/^"|"$/g, '')) : []
+    start({ command: cmd.key, args: cmd.accepts_args ? list : [] }, false)
+  }
+  const finished = async (job) => {
+    const f = flow
+    if (f.kind === 'install') {
+      if (job.status !== 'succeeded') {
+        setFlow(null)
+        setError(new Error(job.status === 'cancelled' ? 'Setup was stopped.' : `The app's libraries could not be set up. ${job.error || ''}`))
+        return
+      }
+      setEnv(await api(`/api/projects/${projectId}/environment`))
+      setFlow(null)
+      run(f.next.body, f.next.web)
+      return
+    }
+    setFlow({ ...f, done: true })
+    if (f.web) { setOpen(null); refreshStatus() }
+  }
+  const stop = async () => {
+    const id = status?.active?.id || flow?.exec
+    if (id) await api(`/api/projects/${projectId}/executions/${id}/stop`, { method: 'POST' }).catch(() => {})
+    setOpen(null)
+    refreshStatus()
+  }
+
+  const consentBox = needsHost && !open && !webRunning && !live && (info.web_app || cli.length > 0) && (
+    <label className="check"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+      The safest isolation (Docker) isn't available here. Allow running this app in the restricted runner instead.</label>
+  )
+
+  return (
+    <div className="card explore">
+      <div className="explore-head">
+        <div>
+          <h2>Try your app</h2>
+          <p className="muted">
+            {info.static_url ? 'Open it and click around. This only shows the app; nothing is changed.'
+              : info.web_app ? `Start it and use it like a visitor would. It keeps running for ${EXPLORE_SECONDS / 60} minutes, or until you stop it.`
+                : cli.length ? 'This is a command-line app: it answers in text. Give it some input and see what it prints.'
+                  : 'This project has nothing that can be opened or run here yet.'}
+            {needsInstall && !open && (info.web_app || cli.length > 0) && ' The first time, the libraries it needs are downloaded (about 1–2 minutes).'}
+          </p>
+        </div>
+        <div className="row">
+          {info.static_url && !open && <button className="accent big" onClick={() => setOpen(info.static_url)}><Icon name="play" size={13} />Open the app</button>}
+          {info.web_app && !open && !webRunning && !live && (
+            <button className="accent big" disabled={busy || otherRun || (needsHost && !consent)} onClick={startWeb}><Icon name="play" size={13} />Start the app</button>
+          )}
+          {open && <a className="button" href={open} target="_blank" rel="noreferrer">Open in a new tab <Icon name="external" size={12} /></a>}
+          {(live || webRunning) && <button className="ghost" onClick={stop}>Stop the app</button>}
+          {open && info.static_url && <button className="ghost" onClick={() => setOpen(null)}>Close</button>}
+        </div>
+      </div>
+      {consentBox}
+      {otherRun && !busy && <Note kind="info">Something else is running for this project right now ({status.active.kind}). Try again when it finishes.</Note>}
+      <ErrorNote error={error} />
+
+      {flow?.kind === 'install' && !flow.done && <Progress key={flow.job} jobId={flow.job} kind="install" title="Getting the app ready" onDone={finished} />}
+      {flow?.kind === 'run' && flow.web && !flow.done && (
+        <>
+          {!open && <Note kind="info">{status?.listening ? 'Your app is up. Opening it…' : 'Starting your app… this usually takes a few seconds.'}</Note>}
+          <WatchRun jobId={flow.job} onDone={finished} />
+        </>
+      )}
+      {flow?.kind === 'run' && flow.web && flow.done && !open && <RunEnded projectId={projectId} executionId={flow.exec} />}
+
+      {open && <AppFrame url={open} />}
+
+      {!info.static_url && !info.web_app && cli.length > 0 && (
+        <>
+          <div className="row">
+            {cli.length > 1 && (
+              <select value={command || cli[0].key} onChange={(e) => setCommand(e.target.value)} style={{ maxWidth: 280 }}>
+                {cli.map((c) => <option key={c.key} value={c.key}>{c.label.replace(/^python |^node /, 'Run ')}</option>)}
+              </select>
+            )}
+            {(cli.find((c) => c.key === command) || cli[0]).accepts_args && (
+              <input type="text" value={args} onChange={(e) => setArgs(e.target.value)} placeholder='What to tell it, e.g. add "Buy milk"' style={{ maxWidth: 360 }} />
+            )}
+            <button className="primary" disabled={busy || otherRun || (needsHost && !consent)} onClick={startCli}><Icon name="play" size={13} />Run it</button>
+          </div>
+          {flow?.kind === 'run' && !flow.web && !flow.done && <Progress key={flow.job} jobId={flow.job} kind="run" title="Running the app" onDone={finished} />}
+          {flow?.kind === 'run' && !flow.web && flow.done && <RunEnded projectId={projectId} executionId={flow.exec} cli />}
+        </>
+      )}
+      {!info.static_url && !info.web_app && !cli.length && (
+        <p className="muted small">You can still read the code, or <Link to={`/projects/${projectId}/change`}>ask for a change</Link>.</p>
+      )}
+    </div>
+  )
+}
+
+// The app, in a frame that keeps it apart from this app.
+function AppFrame({ url }) {
+  const ref = useRef(null)
+  return (
+    <div className="app-frame">
+      <div className="app-frame-bar">
+        <span className="dots"><i /><i /><i /></span>
+        <span className="app-frame-url">Your app</span>
+        <button className="ghost small" title="Reload" onClick={() => { if (ref.current) ref.current.src = url }}><Icon name="refresh" size={13} /></button>
+      </div>
+      <iframe ref={ref} title="Your app" src={url} sandbox={SANDBOX} />
+    </div>
+  )
+}
+
+// Follows a long run quietly (the frame is the progress here); tells the parent when it ends.
+function WatchRun({ jobId, onDone }) {
+  const done = useRef(onDone)
+  done.current = onDone
+  useEffect(() => {
+    let stop = false
+    const tick = async () => {
+      while (!stop) {
+        try {
+          const job = await api(`/api/jobs/${jobId}`)
+          if (!['queued', 'running'].includes(job.status)) { done.current(job); return }
+        } catch { /* try again */ }
+        await new Promise((r) => setTimeout(r, 2000))
+      }
+    }
+    tick()
+    return () => { stop = true }
+  }, [jobId])
+  return null
+}
+
+function RunEnded({ projectId, executionId, cli = false }) {
+  const [e, setE] = useState(null)
+  useEffect(() => { api(`/api/projects/${projectId}/executions/${executionId}`).then(setE).catch(() => {}) }, [projectId, executionId])
+  if (!e) return null
+  const output = ((e.output || '') + (e.error ? `\n${e.error}` : '')).trim()
+  if (cli) {
+    return (
+      <>
+        <p className="muted small">{e.status === 'succeeded' ? 'It printed:' : e.status === 'timeout' ? 'It was stopped after the time limit. It printed:' : 'It stopped with an error:'}</p>
+        <pre className="terminal">{output || '(nothing)'}</pre>
+      </>
+    )
+  }
+  const ok = e.status === 'cancelled' || e.status === 'timeout' || e.status === 'succeeded'
+  return (
+    <Note kind={ok ? 'info' : 'bad'}>
+      {e.status === 'cancelled' ? 'The app was stopped.' : e.status === 'timeout' ? 'The app was stopped after its time limit.'
+        : ok ? 'The app finished.' : 'The app stopped with an error. This is what it printed:'}
+      {!ok && output && <pre className="terminal">{output.slice(-3000)}</pre>}
+    </Note>
+  )
+}

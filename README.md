@@ -268,6 +268,15 @@ A user-facing React + Vite interface written in plain language, with no technica
 - **Project page**:
   - Tabs: *Overview*, *Code*, *Make a change* (review, apply, discard, undo), *Test it* (with
     *Fix it with AI* when something fails), and *History*.
+  - *Try your app* (on the Overview of a built app): a static site opens at once; a web app is
+    started (libraries are installed first if needed), runs for up to 15 minutes, and opens in a
+    frame on the page or in a new tab; a command-line app runs with your input and shows what it
+    printed. The app is reached through a signed link (`/preview/<token>/`, valid for the run, or 2 hours
+    for a static site). The page is served with `Content-Security-Policy: sandbox`, so the app's code
+    cannot read your sign-in or call this app's API as you, and your cookies and sign-in header are not
+    sent to it. Root-relative links in its pages are rewritten to the preview, and a Vite dev server is
+    started with `--base` set to the preview link. Known limit: an app that changes the browser address
+    itself (for example client-side routing to `/about`) can leave the preview.
   - Buttons: *Rename*, *Download* (a zip of the project), and *Delete* (you type the name to
     confirm).
 - **Settings**:

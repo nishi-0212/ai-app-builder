@@ -34,6 +34,7 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.core.exceptions import AppError, BadRequestError, ConflictError, NotFoundError
 from app.core.logging import redact
+from app.core.security import resolve_jwt_secret
 from app.database.connection import Database
 from app.models._common import utcnow
 from app.models.execution import ACTIVE_EXECUTION_STATUSES, Execution
@@ -45,6 +46,7 @@ from app.services.execution.docker_manager import CONTAINER_PREFIX, DockerManage
 from app.services.execution.error_analyzer import analyze_failure, debug_prompt
 from app.services.execution.process_runner import IS_WINDOWS, ProcessResult, ProcessSpec, run_process
 from app.services.execution.project_detector import Command, Component, detect_components, find_component
+from app.services.execution import preview as preview_links
 from app.services.execution.sandbox import (
     ExecutionPaths,
     SandboxError,
@@ -295,10 +297,29 @@ class ExecutionService:
                     raise ConflictError("No free port found for the server; pass a port")
             default = s.execution_run_timeout_seconds if wanted == "run" else s.execution_test_timeout_seconds
             timeout = min(body.timeout_seconds or default, s.execution_max_run_timeout_seconds)
-            details.update(command_key=cmd.key, argv=cmd.argv + args, args=args, port=port, network=bool(port),
+            argv = cmd.argv + args
+            if getattr(body, "preview", False):
+                # Opened in the browser through /preview/<token>/ (see preview.py), so it needs a known port.
+                if wanted != "run" or not cmd.server:
+                    raise BadRequestError("Only a web app can be opened in the browser; this command prints its "
+                                          "output instead (start it from the Test it tab)")
+                if port is None:
+                    port = next((p for p in DEFAULT_PORTS if _port_free(p)), None)
+                    if port is None:
+                        raise ConflictError("No free port found for the app")
+                token = preview_links.make_token(resolve_jwt_secret(s), project.id, user.id, timeout + 600)
+                base = preview_links.base_path(token)
+                vite = preview_links.is_vite_command(root, comp, cmd.key)
+                if vite:  # Vite ignores PORT; --base makes its own URLs carry the preview prefix
+                    argv += ([] if "--" in args else ["--"]) + ["--port", "{port}", "--strictPort", "--host", "{host}",
+                                                                 "--base", base]
+                details.update(preview=True, preview_base=base, preview_keep_prefix=vite)
+            details.update(command_key=cmd.key, argv=argv, args=args, port=port, network=bool(port),
                            server=cmd.server)
-            command_text = (render(cmd.argv + args).replace("{port}", str(port))
+            command_text = (render(argv).replace("{port}", str(port))
                             .replace("{host}", "127.0.0.1" if backend == "host" else "0.0.0.0"))
+            if details.get("preview_base"):  # the link itself is not shown in logs
+                command_text = command_text.replace(details["preview_base"], "/preview/<link>/")
         details["timeout_seconds"] = timeout
         execution = Execution(project_id=project.id, user_id=user.id, kind=kind, backend=backend, component=comp.path,
                               command=command_text, status="queued", details=details, modification_id=modification_id)
@@ -349,8 +370,10 @@ class ExecutionService:
             if e.status not in ACTIVE_EXECUTION_STATUSES:
                 latest.setdefault(e.kind, e)
         port = (active.details or {}).get("port") if active else None
-        return {"active": active, "listening": _listening(port) if (active and port) else None,
+        listening = _listening(port) if (active and port) else None
+        return {"active": active, "listening": listening,
                 "url": f"http://127.0.0.1:{port}" if (active and port) else None,
+                "preview_url": (active.details or {}).get("preview_base") if (active and port) else None,
                 "latest": latest, "backend": self.backend_status()}
 
     # ================================================================ AI-assisted debugging
@@ -622,7 +645,9 @@ class ExecutionService:
                           argv=resolved, timeout=d["timeout_seconds"], port=d.get("port"), network=bool(d.get("network")),
                           step=0, paths=paths, docker_venv=docker_venv)
         if d.get("port"):
-            job.log(f"The application gets PORT={d['port']}; while it runs, open http://127.0.0.1:{d['port']}")
+            job.log(f"The application gets PORT={d['port']}; while it runs, open it with the Open button"
+                    if d.get("preview") else
+                    f"The application gets PORT={d['port']}; while it runs, open http://127.0.0.1:{d['port']}")
         result = await self._in_thread(spec, job)
         results = summarize_results(execution.kind, result.stdout, result.stderr, paths.reports / report_name)
         if results is not None:

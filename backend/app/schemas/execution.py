@@ -31,6 +31,7 @@ class RunIn(_Target):
     timeout_seconds: int | None = Field(default=None, ge=1, le=86_400)
     port: int | None = Field(default=None, ge=1024, le=65_535,
                              description="For servers: port to give the app (published on 127.0.0.1 only)")
+    preview: bool = Field(default=False, description="Web apps: open it in the browser through a /preview/ link")
 
 
 class TestIn(_Target):
@@ -82,6 +83,7 @@ class ExecutionStatusOut(BaseModel):
     active: ExecutionSummaryOut | None
     listening: bool | None = Field(description="For a running server with a port: does it accept connections")
     url: str | None
+    preview_url: str | None = Field(default=None, description="Link that opens the running app in the browser")
     latest: dict[str, ExecutionSummaryOut]
     backend: dict[str, Any]
 

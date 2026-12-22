@@ -11,7 +11,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': { target: backend, changeOrigin: false } },
+    proxy: { '/api': { target: backend, changeOrigin: false }, '/preview': { target: backend, changeOrigin: false } },
   },
-  preview: { host: '127.0.0.1', port: 5173, proxy: { '/api': { target: backend } } },
+  preview: { host: '127.0.0.1', port: 5173, proxy: { '/api': { target: backend }, '/preview': { target: backend } } },
 })
