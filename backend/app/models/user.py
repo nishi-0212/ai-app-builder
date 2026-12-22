@@ -24,6 +24,7 @@ class User(TimestampMixin, Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", server_default="active", nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    email_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     projects: Mapped[list[Project]] = relationship(back_populates="owner", cascade="all, delete-orphan")
     ai_preference: Mapped[UserAIPreference | None] = relationship(
@@ -33,6 +34,10 @@ class User(TimestampMixin, Base):
     @property
     def is_active(self) -> bool:
         return self.status == "active"
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
 
 
 class UserAIPreference(Base):

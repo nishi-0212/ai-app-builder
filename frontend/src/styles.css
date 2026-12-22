@@ -896,3 +896,11 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 .mode.on .mode-icon { background: #a0beda; color: #34211b; }
 .mode:disabled { opacity: .6; cursor: not-allowed; }
 @media (max-width: 640px) { .modes { grid-template-columns: 1fr; } }
+
+/* Sign-in: messages after an email was sent; setup steps for the AI on your computer */
+.note-ok { margin: 4px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 14px; line-height: 1.45;
+  background: color-mix(in srgb, var(--spruce-ink, #2f6f5e) 12%, transparent); color: inherit; }
+.setup-steps { margin: 12px 0 4px; }
+.setup-steps summary { cursor: pointer; font-weight: 600; }
+.setup-steps ol { margin: 8px 0 6px; padding-left: 20px; display: grid; gap: 6px; }
+.setup-steps code { word-break: break-all; }

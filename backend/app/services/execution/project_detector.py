@@ -79,6 +79,8 @@ class Component:
     install_required_for: list[str] = field(default_factory=list)
     lockfile: str | None = None
     notes: list[str] = field(default_factory=list)
+    # Packages the code clearly uses but its requirements forgot (installed too; the files are not changed).
+    forgotten: list[str] = field(default_factory=list)
 
     def command(self, key: str) -> Command | None:
         return next((c for c in self.commands if c.key == key), None)
@@ -89,7 +91,7 @@ class Component:
             "dependencies": self.dependencies[:200], "dev_dependencies": self.dev_dependencies[:200],
             "commands": [c.as_dict() for c in self.commands],
             "install": [asdict(s) for s in self.install], "install_required_for": self.install_required_for,
-            "lockfile": self.lockfile, "notes": self.notes,
+            "lockfile": self.lockfile, "notes": self.notes, "forgotten": self.forgotten,
         }
 
 
@@ -138,6 +140,42 @@ def requirement_deps_only(base: Path, requirement_files: list[str]) -> list[str]
 
 def _norm(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+# Packages AI-written (and hand-written) Python apps often use without listing: (pattern in the code, the package
+# pip installs, the names that already cover it). Only well-known PyPI packages, from this fixed list.
+_FORGOTTEN_PY = (
+    (r"sqlalchemy\.ext\.asyncio|create_async_engine|async_sessionmaker", "greenlet", ("greenlet",)),
+    (r"sqlite\+aiosqlite", "aiosqlite", ("aiosqlite",)),
+    (r"postgresql\+asyncpg", "asyncpg", ("asyncpg",)),
+    (r"\bEmailStr\b", "email-validator", ("email-validator", "pydantic")),  # pydantic only via the [email] extra
+    (r"\b(?:Form|File|UploadFile|OAuth2PasswordRequestForm)\b", "python-multipart", ("python-multipart",)),
+    (r"^\s*(?:import|from)\s+jwt\b", "PyJWT", ("pyjwt",)),
+    (r"^\s*(?:import|from)\s+jose\b", "python-jose[cryptography]", ("python-jose",)),
+    (r"^\s*(?:import|from)\s+dotenv\b", "python-dotenv", ("python-dotenv",)),
+    (r"^\s*(?:import|from)\s+yaml\b", "PyYAML", ("pyyaml",)),
+    (r"^\s*(?:import|from)\s+multipart\b", "python-multipart", ("python-multipart",)),
+    (r"CryptContext\(.*bcrypt", "bcrypt", ("bcrypt",)),
+)
+
+
+def forgotten_python_packages(base: Path, py_files: list[str], declared: set[str], raw_requirements: str) -> list[str]:
+    """Packages the code needs that no requirements file lists (e.g. async SQLAlchemy needs greenlet)."""
+    code = "\n".join(_read_text(base / f) or "" for f in py_files[:200])
+    raw = raw_requirements.lower()
+    found: list[str] = []
+    for pattern, package, covered_by in _FORGOTTEN_PY:
+        if any(_norm(name) in declared for name in covered_by if name != "pydantic"):
+            continue
+        if package == "email-validator" and re.search(r"pydantic\[[^\]]*email", raw):
+            continue
+        if package == "greenlet" and re.search(r"sqlalchemy\[[^\]]*asyncio", raw):
+            continue
+        if package == "python-multipart" and "fastapi" not in declared and "fastapi[" not in raw:
+            continue  # Form/File only need it in FastAPI apps
+        if re.search(pattern, code, re.MULTILINE) and package not in found:
+            found.append(package)
+    return found
 
 
 # ---------------------------------------------------------------------------------------- python
@@ -198,6 +236,13 @@ def _python_component(root: Path, rel: str, files: list[str], exclude: set[str] 
     installed = {_norm(n) for n in comp.dependencies}
     for req in requirement_files:
         installed |= {_norm(n) for n in requirement_names(_read_text(base / req) or "")}
+    raw_requirements = "\n".join(_read_text(base / req) or "" for req in requirement_files)
+    comp.forgotten = forgotten_python_packages(base, py_files, installed, raw_requirements)
+    if comp.forgotten:
+        comp.install.append(InstallStep(["{python}", "-m", "pip", "install", *comp.forgotten],
+                                        "pip install what the code uses but its requirements forgot: "
+                                        + ", ".join(comp.forgotten)))
+        installed |= {_norm(n) for n in requirement_names("\n".join(comp.forgotten))}
     if tests and test_group and groups[test_group]:
         specs = groups[test_group][:50]
         comp.install.append(InstallStep(["{python}", "-m", "pip", "install", *specs],

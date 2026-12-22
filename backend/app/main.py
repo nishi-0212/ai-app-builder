@@ -19,6 +19,7 @@ from app.core.logging import configure_logging
 from app.core.security import SlidingWindowRateLimiter, resolve_jwt_secret
 from app.database.connection import Database
 from app.database.migrate import upgrade_to_head
+from app.services.email_sender import EmailSender
 from app.services.execution.docker_manager import DockerManager
 from app.services.execution.execution_service import ExecutionService
 from app.services.generation.generation_service import GenerationService
@@ -49,6 +50,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     ai_transport: httpx.AsyncBaseTransport | None = None,
+    email_transport: httpx.AsyncBaseTransport | None = None,
     provider_manager: ProviderManager | None = None,
 ) -> FastAPI:
     """Build the app.
@@ -106,6 +108,7 @@ def create_app(
     app.state.ai = manager
     app.state.jwt_secret = resolve_jwt_secret(settings)
     app.state.rate_limiter = SlidingWindowRateLimiter()
+    app.state.email = EmailSender(settings, transport=email_transport)
     app.state.jobs = job_store
     app.state.runner = runner
     app.state.generation = generation_service

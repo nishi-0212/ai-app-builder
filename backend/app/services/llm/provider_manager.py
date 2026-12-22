@@ -49,6 +49,7 @@ from app.services.llm.base_provider import (
     ProviderHealth,
     TokenUsage,
 )
+from app.services.llm.browser_provider import BrowserProvider, current_ai_user
 from app.services.llm.gemini_provider import GeminiProvider
 from app.services.llm.groq_provider import GroqProvider
 from app.services.llm.json_utils import extract_json
@@ -75,6 +76,7 @@ PROVIDER_CLASSES: dict[str, type[BaseProvider]] = {
     "ollama": OllamaProvider,
     "localai": LocalAIProvider,
     "openrouter": OpenRouterProvider,
+    "browser": BrowserProvider,
 }
 
 
@@ -494,9 +496,11 @@ class ProviderManager:
                         action = NEXT_MODEL
                         break
                     started = time.perf_counter()
+                    user_token = current_ai_user.set(ctx.user_id)
                     try:
                         result = await provider.complete(request, model)
                     except ProviderError as exc:
+                        current_ai_user.reset(user_token)
                         latency = int((time.perf_counter() - started) * 1000)
                         await self._record(ctx, name, model, latency_ms=latency, error=exc)
                         attempts.append(_Attempt(name, model, exc.kind, exc.message))
@@ -505,6 +509,7 @@ class ProviderManager:
                             break
                         await self._sleep(delay)
                         continue
+                    current_ai_user.reset(user_token)
                     await self._record(ctx, name, model, usage=result.usage, latency_ms=result.latency_ms)
                     return result
                 if action == NEXT_PROVIDER:
@@ -582,6 +587,7 @@ class ProviderManager:
                     parts: list[str] = []
                     usage: TokenUsage | None = None
                     finish: str | None = None
+                    current_ai_user.set(ctx.user_id)
                     try:
                         async for chunk in provider.stream(request, model):
                             if chunk.text:

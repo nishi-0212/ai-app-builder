@@ -110,3 +110,14 @@ class LocalAIIn(BaseModel):
     ollama_url: str | None = Field(default=None, max_length=200, description="e.g. http://localhost:11434")
     localai_url: str | None = Field(default=None, max_length=200,
                                     description="OpenAI-compatible server, e.g. http://localhost:1234/v1 (LM Studio)")
+
+
+class RelayAnswerIn(BaseModel):
+    """What the user's browser got back from the AI on their computer."""
+
+    text: str | None = Field(default=None, max_length=1_000_000)
+    error: str | None = Field(default=None, max_length=2000)
+    finish_reason: str | None = Field(default=None, max_length=64)
+    model: str | None = Field(default=None, max_length=255)
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)

@@ -4,15 +4,17 @@ import { api, isDemoSession } from '../api.js'
 import { ErrorNote, Note, Spinner } from '../components/ui.jsx'
 import { useToast } from '../components/feedback.jsx'
 import { Icon } from '../components/icons.jsx'
+import * as bridge from '../localBridge.js'
 
 const ABOUT = {
   gemini: 'Google’s AI. Strong at writing code; the free tier has a daily limit.',
   groq: 'Very fast answers from open models, on a free plan.',
-  nvidia: 'NVIDIA’s model catalog (Nemotron, Qwen, Kimi and others; Llama 4 when it is offered). Free for development, with a limit on requests per minute.',
+  nvidia: 'NVIDIA’s model catalog (Nemotron, Qwen, Kimi and others). Free for development, with a limit on requests per minute.',
   together: 'Open models (DeepSeek and others). Its free models are used first; paid DeepSeek is used only as a last resort and is marked “paid”.',
   openrouter: 'Access to several free models through one service.',
   ollama: 'Ollama on your computer. Install it from ollama.com, then download a model, e.g. “ollama pull llama3.1”.',
   localai: 'LM Studio, llama.cpp, Jan or another AI app on your computer that offers an OpenAI-style server.',
+  browser: 'Ollama, LM Studio or another AI app on your computer, reached through this browser tab. Set it up below.',
 }
 const isLlama4 = (id) => /llama-?4/i.test(id || '')
 
@@ -44,7 +46,6 @@ function AISettings() {
   const [providers, setProviders] = useState(null)
   const [choice, setChoice] = useState(null) // { provider, model, allow_external_providers }
   const [models, setModels] = useState([])
-  const [llama4, setLlama4] = useState(undefined) // [{provider, model}] once known
   const [freeCounts, setFreeCounts] = useState({}) // provider -> number of usable free models
   const [local, setLocal] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -52,15 +53,14 @@ function AISettings() {
   const toast = useToast()
 
   const load = (refresh = false) => api(`/api/ai/status${refresh ? '?refresh=true' : ''}`).then((s) => setProviders(s.providers)).catch(setError)
-  const findLlama4 = (refresh = false) => api(`/api/ai/models${refresh ? '?refresh=true' : ''}`)
-    .then((r) => {
-      setFreeCounts(Object.fromEntries(r.providers.filter((p) => !p.error).map((p) => [p.provider, (p.models || []).length])))
-      setLlama4(r.providers.flatMap((p) => (p.models || []).filter((m) => isLlama4(m.id)).map((m) => ({ provider: p.provider, model: m.id }))))
-    })
-    .catch(() => setLlama4([]))
+  const countModels = (refresh = false) => api(`/api/ai/models${refresh ? '?refresh=true' : ''}`)
+    .then((r) => setFreeCounts(Object.fromEntries(r.providers.filter((p) => !p.error).map((p) => [p.provider, (p.models || []).length]))))
+    .catch(() => {})
+  const [link, setLink] = useState(bridge.bridgeState())
+  useEffect(() => bridge.subscribe(setLink), [])
   useEffect(() => {
     load()
-    findLlama4()
+    countModels()
     api('/api/ai/local').then(setLocal).catch(() => setLocal(null))
     api('/api/ai/selection').then((s) => setChoice({ provider: s.provider, model: s.model, allow_external_providers: s.allow_external_providers })).catch(setError)
   }, [])
@@ -78,8 +78,9 @@ function AISettings() {
   const onDevice = !choice.allow_external_providers
   const cloud = providers.filter((p) => !p.is_local && p.enabled)
   const locals = providers.filter((p) => p.is_local)
+  const viaBrowser = locals.some((p) => p.name === 'browser' && p.enabled) // this app runs on a server
   const localPossible = locals.some((p) => p.enabled)
-  const localRunning = locals.some((p) => p.available)
+  const localRunning = locals.some((p) => (p.name === 'browser' ? link.status === 'ready' : p.available))
   const shown = onDevice ? locals.filter((p) => p.enabled) : cloud
   const setMode = (device) => setChoice({ allow_external_providers: !device, provider: null, model: null })
   const pick = (provider) => setChoice({ ...choice, provider, model: null })
@@ -88,6 +89,7 @@ function AISettings() {
     setBusy(true); setError(null)
     try {
       await api('/api/ai/selection', { method: 'PUT', body: choice })
+      await bridge.syncWithSettings()
       toast('AI settings saved')
     } catch (e) { setError(e) } finally { setBusy(false) }
   }
@@ -95,7 +97,7 @@ function AISettings() {
     <>
       <div className="card">
         <div className="row between"><h2>Where should the AI run?</h2>
-          <button className="ghost small" onClick={() => { load(true); findLlama4(true) }}><Icon name="refresh" size={14} />Check again</button></div>
+          <button className="ghost small" onClick={() => { load(true); countModels(true); if (viaBrowser) bridge.findModels() }}><Icon name="refresh" size={14} />Check again</button></div>
         <div className="modes" role="radiogroup" aria-label="Where the AI runs">
           <button role="radio" aria-checked={!onDevice} className={`mode ${!onDevice ? 'on' : ''}`} onClick={() => setMode(false)}>
             <span className="mode-icon"><Icon name="cloud" size={22} /></span>
@@ -105,9 +107,9 @@ function AISettings() {
           <button role="radio" aria-checked={onDevice} className={`mode ${onDevice ? 'on' : ''}`} onClick={() => setMode(true)} disabled={!localPossible}>
             <span className="mode-icon"><Icon name="cpu" size={22} /></span>
             <strong>AI on your computer</strong>
-            <span className="muted small">{localPossible
-              ? 'Your own AI, such as Ollama or LM Studio. Private: nothing leaves your computer. It must be installed and running.'
-              : 'Not available here: this copy of the app runs on a server on the internet, so it can’t reach an AI on your computer.'}</span>
+            <span className="muted small">{viaBrowser
+              ? 'Your own AI, such as Ollama or LM Studio, reached through this browser tab. The AI work happens on your computer, not on an online AI service. Keep this app open while it works.'
+              : 'Your own AI, such as Ollama or LM Studio. Private: nothing leaves your computer. It must be installed and running.'}</span>
           </button>
         </div>
 
@@ -119,7 +121,9 @@ function AISettings() {
             <span className="muted small">{onDevice ? 'Uses the AI on your computer that is running.' : 'Uses the best available free service and moves to the next one when one is busy or out of free requests.'}</span>
           </button>
           {shown.map((p) => {
-            const [label, cls] = statusOf(p, freeCounts[p.name])
+            const [label, cls] = p.name === 'browser'
+              ? (link.status === 'ready' ? ['Found on your computer', 'ok'] : link.status === 'looking' ? ['Looking…', ''] : ['Not found yet', 'bad'])
+              : statusOf(p, freeCounts[p.name])
             return (
               <button key={p.name} role="radio" aria-checked={choice.provider === p.name} disabled={!p.configured || freeCounts[p.name] === 0}
                 className={`choice ${choice.provider === p.name ? 'on' : ''}`} onClick={() => pick(p.name)}>
@@ -138,21 +142,61 @@ function AISettings() {
             </select>
           </div>
         )}
-        {!onDevice && (
-          <Note kind="info"><span>
-            <strong>Llama 4</strong> is tried first on any service that offers it free.{' '}
-            {llama4 === undefined ? 'Checking…' : llama4.length
-              ? <>Right now: {llama4.map((l) => `${l.model} on ${name(l.provider)}`).join(', ')}.</>
-              : <>Right now none of the connected services offers it free, so the other free models are used. You can run it on your computer with Ollama (“ollama pull llama4”; it needs a powerful computer).</>}
-          </span></Note>
-        )}
-        {onDevice && !localRunning && <Note kind="bad">No AI is running on your computer yet, so AI features won't work in this mode until you start one (see below).</Note>}
+        {onDevice && !localRunning && <Note kind="bad">No AI was found on your computer yet, so AI features won't work in this mode until you start one (see below).</Note>}
         <ErrorNote error={error} />
         <div className="row end"><button className="primary" disabled={busy || (choice.provider && !choice.model)} onClick={save}>Save</button></div>
       </div>
+      {onDevice && viaBrowser && <BrowserLocalAI link={link} />}
       {onDevice && local?.editable && <LocalAI local={local} onSaved={(l) => { setLocal(l); load(true) }} />}
       <TryAI />
     </>
+  )
+}
+
+// On a server: the AI on this computer, reached by this browser tab. Address, model, and how to allow it.
+function BrowserLocalAI({ link }) {
+  const [url, setUrl] = useState(bridge.savedUrl())
+  useEffect(() => { if (link.status === 'off') bridge.findModels(url) }, [])
+  const site = window.location.origin
+  const find = (e) => { e.preventDefault(); bridge.choose({ url }); bridge.findModels(url) }
+  return (
+    <form className="card" onSubmit={find}>
+      <h2>The AI on your computer</h2>
+      <p className="muted">This app runs on a server, so this browser tab passes each request to the AI on your computer and
+        sends back its answer. Keep this app open in a tab while it builds or changes an app.</p>
+      <div className="grid2">
+        <div className="field">
+          <label htmlFor="local-url">Address</label>
+          <input id="local-url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={bridge.DEFAULT_URL} />
+          <span className="muted small">Ollama: {bridge.DEFAULT_URL}. LM Studio: http://localhost:1234.</span>
+        </div>
+        <div className="field">
+          <label htmlFor="local-model">Model</label>
+          <select id="local-model" value={link.model} disabled={!link.models.length} onChange={(e) => bridge.choose({ model: e.target.value })}>
+            {!link.models.length && <option value="">{link.status === 'looking' ? 'Looking…' : 'No models found'}</option>}
+            {link.models.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          <span className="muted small">{link.status === 'ready' ? `Found ${link.models.length} model${link.models.length === 1 ? '' : 's'}.` : ' '}</span>
+        </div>
+      </div>
+      {link.status === 'unreachable' && (
+        <Note kind="bad"><span>This browser couldn't reach an AI at {link.url}. Check that it is running, and that it allows
+          this site (step 3 below). If your browser asks to let this site access devices on your local network, choose Allow.</span></Note>
+      )}
+      {link.status === 'no-models' && <Note kind="bad">Your AI is running but has no models yet. Download one (step 2 below).</Note>}
+      <details className="setup-steps" open={link.status !== 'ready'}>
+        <summary>How to set it up (once)</summary>
+        <ol className="small">
+          <li>Install <strong>Ollama</strong> from ollama.com (or LM Studio from lmstudio.ai).</li>
+          <li>Download a model, e.g. <code>ollama pull qwen2.5-coder:7b</code> (needs about 8 GB of memory) or <code>ollama pull llama3.2</code> for smaller computers.</li>
+          <li>Let this site talk to it. Ollama, on Windows: run <code>setx OLLAMA_ORIGINS "{site}"</code>, then quit Ollama from the taskbar and start it again.
+            On a Mac: <code>launchctl setenv OLLAMA_ORIGINS "{site}"</code>, then restart Ollama. LM Studio: Developer → Settings → turn on “Enable CORS”, then start the server.</li>
+          <li>Press <strong>Find my AI</strong>, pick a model, and Save above with “AI on your computer” chosen.</li>
+        </ol>
+        <p className="muted small">Works in Chrome, Edge and Firefox. Safari blocks a website from reaching your computer this way.</p>
+      </details>
+      <div className="row end"><button className="primary">{link.status === 'looking' ? 'Looking…' : 'Find my AI'}</button></div>
+    </form>
   )
 }
 
@@ -214,7 +258,7 @@ function TryAI() {
       {answer && (
         <div className="answer">
           <p>{answer.text}</p>
-          <span className="muted small">Answered by {answer.provider} in {(answer.latency_ms / 1000).toFixed(1)} s</span>
+          <span className="muted small">Answered by {answer.provider === 'browser' ? 'the AI on your computer' : answer.provider} in {(answer.latency_ms / 1000).toFixed(1)} s</span>
         </div>
       )}
       <ErrorNote error={error} />

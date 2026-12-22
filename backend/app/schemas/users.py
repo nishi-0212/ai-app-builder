@@ -31,6 +31,7 @@ class UserOut(BaseModel):
     email: str
     status: str
     is_admin: bool
+    email_verified: bool = True
     created_at: datetime
 
 
@@ -67,3 +68,25 @@ class UsageOut(BaseModel):
     by_provider: list[ProviderUsage]
     limits: dict[str, LimitStatus]
     note: str = "Limits are application settings, not guaranteed provider quotas."
+
+
+class EmailIn(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def _normalise(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class TokenIn(BaseModel):
+    token: str = Field(min_length=10, max_length=2000)
+
+
+class PasswordResetIn(TokenIn):
+    new_password: str = Field(min_length=1, max_length=256)
+
+
+class AuthOptionsOut(BaseModel):
+    email_verification: bool
+    password_reset: bool

@@ -221,6 +221,8 @@ class ExecutionService:
             f = base / name
             if f.is_file():
                 digest.update(name.encode() + b"\0" + f.read_bytes() + b"\0")
+        if getattr(comp, "forgotten", None):  # set up again when more forgotten packages are found
+            digest.update(b"forgotten\0" + ",".join(comp.forgotten).encode())
         return digest.hexdigest()
 
     def _installed(self, project_id: int, comp: Component, root: Path | None = None) -> dict[str, Any] | None:

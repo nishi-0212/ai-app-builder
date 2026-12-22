@@ -412,3 +412,22 @@ Dockerfile, docker-compose.yml   local-only container (127.0.0.1); see docs/DEPL
 docs/                  PROGRESS.md, ARCHITECTURE.md, API.md, openapi.json, DEPLOYMENT.md,
                        BACKEND_TEST_REPORT.md, KNOWN_LIMITATIONS.md
 ```
+
+
+## Email confirmation and password reset (Brevo)
+
+Set `BREVO_API_KEY` and `EMAIL_FROM_ADDRESS` (a sender address confirmed in Brevo; free plan: 300 emails a day).
+Then a new account gets a "Confirm your email" link and can sign in only after opening it (it works for 24 hours;
+"Send the confirmation email again" is on the sign-in page), and "Forgot password?" emails a one-time link that
+works for 60 minutes. The answers never reveal whether an email has an account. Without these settings, sign-up
+works as before, with no email step. Accounts that existed before this was added count as confirmed.
+
+## AI on your computer, from the online app
+
+A server on the internet can't reach `localhost` on a visitor's computer, but the visitor's browser can. When
+"AI on your computer" is chosen on a server (`BROWSER_AI_ENABLED`, on by default in production), the open tab
+collects that user's AI requests from the server, passes each one to Ollama or LM Studio on their computer, and
+sends the answer back. Requests go only to the user they belong to. The local AI must allow the site: for Ollama,
+set `OLLAMA_ORIGINS` to the site's address and restart it; for LM Studio, turn on "Enable CORS". The steps are in
+Settings → AI assistant. Keep the tab open while an app is built or changed. Safari doesn't allow this; Chrome,
+Edge and Firefox do (Chrome may ask to allow access to devices on your local network).

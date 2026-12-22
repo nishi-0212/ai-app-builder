@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import AIDep, CurrentUser, SessionDep, SettingsDep
-from app.core.exceptions import BadRequestError
+from app.core.exceptions import BadRequestError, NotFoundError
 from app.schemas.ai import (
     AIStatusOut,
     AITestIn,
@@ -17,11 +17,13 @@ from app.schemas.ai import (
     ModelSelectIn,
     ModelsOut,
     ProviderInfoOut,
+    RelayAnswerIn,
     SelectionIn,
     SelectionOut,
 )
 from app.services.llm.base_provider import ChatMessage, CompletionRequest
 from app.services.llm import local_settings
+from app.services.llm.browser_provider import BrowserProvider
 from app.services.llm.json_utils import extract_json
 from app.services.llm.selection import context_for_user, get_preference, save_preference
 
@@ -166,3 +168,24 @@ async def ai_test_stream(body: AITestIn, user: CurrentUser, session: SessionDep,
             yield f"event: {event['type']}\ndata: {json.dumps(event, default=str)}\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def _browser(ai) -> BrowserProvider:  # noqa: ANN001
+    provider = ai.providers.get("browser")
+    if not isinstance(provider, BrowserProvider) or not provider.enabled:
+        raise NotFoundError("AI on your computer through the browser is not used by this copy of the app")
+    return provider
+
+
+@router.get("/relay/next", response_model=None, responses={204: {"description": "Nothing to do yet"}})
+async def relay_next(user: CurrentUser, ai: AIDep, wait: float = Query(25.0, ge=0, le=30)) -> Response | dict:
+    """For this user's open browser tab: the next AI request to pass to the AI on their computer (waits for one)."""
+    job = await _browser(ai).relay.next(user.id, wait)
+    return job if job is not None else Response(status_code=204)
+
+
+@router.post("/relay/{request_id}", status_code=204)
+def relay_answer(request_id: str, body: RelayAnswerIn, user: CurrentUser, ai: AIDep) -> None:
+    """The answer from the AI on the user's computer, for a request given to this same user."""
+    if not _browser(ai).relay.answer(user.id, request_id, body.model_dump()):
+        raise NotFoundError("This request is no longer waiting for an answer")

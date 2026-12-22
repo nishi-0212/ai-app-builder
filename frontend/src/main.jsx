@@ -2,7 +2,9 @@ import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, ensureSession, isDemoSession, setToken } from './api.js'
+import { stop as stopLocalBridge, syncWithSettings as syncLocalBridge } from './localBridge.js'
 import Login from './pages/Login.jsx'
+import { ResetPassword, VerifyEmail } from './pages/EmailLinks.jsx'
 import Home from './pages/Home.jsx'
 import Landing from './pages/Landing.jsx'
 import Build from './pages/Build.jsx'
@@ -120,10 +122,11 @@ function Shell() {
     return () => window.removeEventListener('aiab-logout', start)
   }, [])
   useEffect(() => { document.querySelector('.content')?.scrollTo(0, 0); window.scrollTo(0, 0) }, [location.pathname])
+  useEffect(() => { if (user) syncLocalBridge() }, [user])
 
   if (user === undefined) return <div className="center"><div className="boot"><Mark size={40} /><Spinner label="Opening…" /></div></div>
   if (user === null) return <Login onLogin={setUser} />
-  const signOut = () => { setToken(null); setUser(null); navigate('/app') }
+  const signOut = () => { stopLocalBridge(); setToken(null); setUser(null); navigate('/app') }
   return (
     <div className="app">
       <a className="skip" href="#main">Skip to content</a>
@@ -150,7 +153,7 @@ function Shell() {
             </Routes>
           </ErrorBoundary>
         </main>
-        <footer className="foot">Runs on this computer · free AI services only · nothing is ever pushed or published</footer>
+        <footer className="foot">Free AI services first · your code changes are shown before they are applied · nothing is pushed or published without your approval</footer>
       </div>
     </div>
   )
@@ -165,6 +168,8 @@ createRoot(document.getElementById('root')).render(
       <ToastProvider>
         <Routes>
           <Route path="/" element={<Landing />} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/*" element={<Shell />} />
         </Routes>
       </ToastProvider>

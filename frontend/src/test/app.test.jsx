@@ -167,31 +167,59 @@ describe('settings', () => {
     wrap(<Settings />, '/settings')
     expect(await screen.findByRole('radio', { name: /Online AI/ })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('radio', { name: /Google Gemini/ })).toBeInTheDocument()
-    expect(await screen.findByText(/none of the connected services offers it free/)).toBeInTheDocument() // Llama 4, honestly
     await userEvent.click(screen.getByRole('radio', { name: /AI on your computer/ }))
     expect(screen.queryByRole('radio', { name: /Google Gemini/ })).toBeNull()
     expect(screen.getByRole('radio', { name: /Ollama \(local\)/ })).toBeInTheDocument()
-    expect(screen.getByText(/No AI is running on your computer yet/)).toBeInTheDocument()
+    expect(screen.getByText(/No AI was found on your computer yet/)).toBeInTheDocument()
     expect(screen.getByLabelText('Ollama')).toHaveValue('http://localhost:11434')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
     expect(calls.find((c) => c.method === 'PUT').body).toEqual({ provider: null, model: null, allow_external_providers: false })
   })
-  it('says why the AI on your computer is unavailable on a hosted server', async () => {
-    fakeApi({
-      'GET /api/ai/status': { providers: STATUS.providers.map((p) => (p.is_local ? { ...p, enabled: false } : p)) },
-      'GET /api/ai/models': { providers: [{ provider: 'together', models: [{ id: 'meta-llama/Llama-4-Scout-Free' }] }] },
+  it('on a server, reaches the AI on your computer through this browser', async () => {
+    const calls = fakeApi({
+      'GET /api/ai/status': { providers: [STATUS.providers[0],
+        { name: 'browser', display_name: 'Your computer (through this browser)', enabled: true, configured: true, available: true, is_local: true, cooldown_seconds: 0 }] },
+      'GET /api/ai/models': { providers: [{ provider: 'gemini', models: [{ id: 'gemini-2.5-flash' }] }] },
       'GET /api/ai/local': { editable: false, reason: 'server', ollama_url: null, localai_url: null, ollama_enabled: false, localai_enabled: false },
       'GET /api/ai/selection': { provider: null, model: null, allow_external_providers: true },
+      'GET http://localhost:11434/api/tags': { models: [{ name: 'qwen2.5-coder:7b' }, { name: 'nomic-embed-text' }] },
+      'PUT /api/ai/selection': (body) => body,
     })
     wrap(<Settings />, '/settings')
-    expect(await screen.findByRole('radio', { name: /AI on your computer/ })).toBeDisabled()
-    expect(screen.getByText(/runs on a server on the internet/)).toBeInTheDocument()
-    expect(await screen.findByText(/meta-llama\/Llama-4-Scout-Free on Together AI/)).toBeInTheDocument()
+    const local = await screen.findByRole('radio', { name: /AI on your computer/ })
+    expect(local).toBeEnabled()
+    expect(screen.queryByText(/Llama 4/)).toBeNull()
+    await userEvent.click(local)
+    expect(await screen.findByText('Found 1 model.')).toBeInTheDocument() // the embedding model is left out
+    expect(screen.getByLabelText('Model')).toHaveValue('qwen2.5-coder:7b')
+    expect(screen.getByRole('radio', { name: /Your computer \(through this browser\)/ })).toHaveTextContent('Found on your computer')
+    expect(screen.getByText(/setx OLLAMA_ORIGINS/)).toHaveTextContent(window.location.origin)
+    expect(calls.some((c) => c.url.startsWith('http://localhost:11434/api/tags'))).toBe(true)
   })
 })
 
 describe('sign up', () => {
+  it('asks to confirm the email when the server sends confirmation emails', async () => {
+    const calls = fakeApi({
+      'GET /api/users/auth-options': { email_verification: true, password_reset: true },
+      'POST /api/users/register': { status: 201, body: { id: 5, email: 'a@b.co', email_verified: false } },
+      'POST /api/users/resend-verification': { status: 202, body: { message: 'We sent it again.' } },
+    })
+    let signedIn = null
+    render(<Login onLogin={(u) => { signedIn = u }} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Create an account' }))
+    await userEvent.type(screen.getByLabelText('Email'), 'a@b.co')
+    await userEvent.type(screen.getByLabelText('Password'), 'g00d-password!')
+    await userEvent.type(screen.getByLabelText('Confirm password'), 'g00d-password!')
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(await screen.findByText(/we sent a confirmation link to a@b.co/)).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/users/login')).toBe(false)
+    expect(signedIn).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Send the confirmation email again' }))
+    expect(await screen.findByText('We sent it again.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Forgot password?' })).toBeInTheDocument()
+  })
   it('asks for the password twice and can show it', async () => {
     const calls = fakeApi({
       'POST /api/users/register': { status: 201, body: { id: 5 } },

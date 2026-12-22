@@ -137,6 +137,19 @@ class Settings(BaseSettings):
     together_default_model: str = ""
     # Paid Together models allowed by exact name (set it empty for free models only). Each must have a pay-per-request
     # price; it is tried only after every free model of every service, and the daily request budget still applies.
+    # Email (sign-up confirmation and password reset) through Brevo's free plan. Off when no key is set.
+    brevo_api_key: SecretStr | None = None
+    brevo_api_url: str = "https://api.brevo.com/v3/smtp/email"
+    email_from_address: str = ""  # a sender address confirmed in Brevo
+    email_from_name: str = "AI App Builder"
+    public_base_url: str = ""  # for links in emails; default: the address the request came in on
+    require_email_verification: bool | None = None  # default: on when email can be sent
+    email_token_ttl_minutes: int = Field(default=24 * 60, ge=5)
+    password_reset_ttl_minutes: int = Field(default=60, ge=5)
+    # "AI on your computer" through the user's own browser tab, for when this app runs on a server that can't reach
+    # the user's computer. Default: on in production (a server), off on a copy running on your own computer.
+    browser_ai_enabled: bool | None = None
+    browser_ai_timeout_seconds: float = Field(default=600.0, gt=0)  # local models can be slow
     together_paid_models: CsvList = Field(default_factory=lambda: ["deepseek-ai/DeepSeek-V4.1-Flash-1214"])
 
     # Another AI on this computer with an OpenAI-compatible server (LM Studio, llama.cpp, Jan, vLLM, LocalAI...).
@@ -255,7 +268,7 @@ class Settings(BaseSettings):
                 raise ValueError("AI_PROVIDER_PRIORITY contains duplicates")
         return items
 
-    @field_validator("allow_local_ai_settings", mode="before")
+    @field_validator("allow_local_ai_settings", "browser_ai_enabled", "require_email_verification", mode="before")
     @classmethod
     def _empty_is_auto(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
@@ -273,7 +286,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "gemini_api_key", "groq_api_key", "openrouter_api_key", "together_api_key", "nvidia_api_key", "localai_api_key",
-        "jwt_secret_key",
+        "jwt_secret_key", "brevo_api_key",
         "credential_encryption_key", mode="before",
     )
     @classmethod
@@ -288,6 +301,22 @@ class Settings(BaseSettings):
         if self.allow_local_ai_settings is not None:
             return self.allow_local_ai_settings
         return self.environment != "production"
+
+    @property
+    def email_enabled(self) -> bool:
+        return self.brevo_api_key is not None and bool(self.email_from_address.strip())
+
+    @property
+    def email_verification_required(self) -> bool:
+        if self.require_email_verification is not None:
+            return self.require_email_verification and self.email_enabled
+        return self.email_enabled
+
+    @property
+    def browser_ai_active(self) -> bool:
+        if self.browser_ai_enabled is not None:
+            return self.browser_ai_enabled
+        return self.environment == "production"
 
     @property
     def resolved_database_url(self) -> str:
@@ -311,7 +340,7 @@ class Settings(BaseSettings):
         """Every configured secret, used by the log redaction filter."""
         secrets = [
             self.gemini_api_key, self.groq_api_key, self.openrouter_api_key, self.together_api_key, self.nvidia_api_key,
-            self.localai_api_key, self.jwt_secret_key,
+            self.localai_api_key, self.jwt_secret_key, self.brevo_api_key,
             self.credential_encryption_key,
         ]
         return [s.get_secret_value() for s in secrets if s is not None and s.get_secret_value()]

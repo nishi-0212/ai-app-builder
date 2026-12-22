@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, setToken } from '../api.js'
 import { ErrorNote } from '../components/ui.jsx'
 import { Icon, Mark } from '../components/icons.jsx'
@@ -12,19 +12,44 @@ export default function Login({ onLogin }) {
   const [show, setShow] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [options, setOptions] = useState({ email_verification: false, password_reset: false })
+  const [notice, setNotice] = useState(null) // a plain message after an email was sent
+  const [unconfirmed, setUnconfirmed] = useState(false) // sign-in refused until the email is confirmed
+  useEffect(() => { api('/api/users/auth-options').then(setOptions).catch(() => {}) }, [])
   const register = mode === 'register'
+  const forgot = mode === 'forgot'
+  const switchTo = (next) => { setMode(next); setError(null); setNotice(null); setUnconfirmed(false); setConfirm('') }
+  const resend = async () => {
+    setBusy(true); setError(null)
+    try { setNotice((await api('/api/users/resend-verification', { method: 'POST', body: { email } })).message) }
+    catch (err) { setError(err) } finally { setBusy(false) }
+  }
   const mismatch = register && confirm.length > 0 && confirm !== password
 
   const submit = async (e) => {
     e.preventDefault()
     if (register && confirm !== password) { setError(new Error('The two passwords are not the same. Type the same password in both boxes.')); return }
-    setBusy(true); setError(null)
+    setBusy(true); setError(null); setNotice(null); setUnconfirmed(false)
     try {
-      if (register) await api('/api/users/register', { method: 'POST', body: { email, password } })
+      if (forgot) {
+        setNotice((await api('/api/users/forgot-password', { method: 'POST', body: { email } })).message)
+        return
+      }
+      if (register) {
+        const user = await api('/api/users/register', { method: 'POST', body: { email, password } })
+        if (user && user.email_verified === false) {
+          setMode('login'); setPassword(''); setConfirm(''); setUnconfirmed(true)
+          setNotice(`Almost done: we sent a confirmation link to ${email}. Open it to finish creating your account. It can take a minute; check your spam folder too.`)
+          return
+        }
+      }
       const out = await api('/api/users/login', { method: 'POST', body: { email, password } })
       setToken(out.access_token)
       onLogin(out.user)
-    } catch (err) { setError(err) } finally { setBusy(false) }
+    } catch (err) {
+      if (err.details?.reason === 'email_not_verified') setUnconfirmed(true)
+      setError(err)
+    } finally { setBusy(false) }
   }
   return (
     <div className="auth">
@@ -39,13 +64,18 @@ export default function Login({ onLogin }) {
         </ul>
       </div>
       <form className="card auth-card pop" onSubmit={submit}>
-        <h2>{register ? 'Create your account' : 'Welcome back'}</h2>
-        <p className="muted">{register ? 'It only takes a moment.' : 'Sign in to continue to your projects.'}</p>
+        <h2>{register ? 'Create your account' : forgot ? 'Reset your password' : 'Welcome back'}</h2>
+        <p className="muted">{register ? 'It only takes a moment.' : forgot ? 'We’ll email you a link to choose a new password.' : 'Sign in to continue to your projects.'}</p>
         <label htmlFor="email">Email</label>
         <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
-        <label htmlFor="password">Password</label>
-        <PasswordInput id="password" show={show} onToggle={() => setShow(!show)} autoComplete={register ? 'new-password' : 'current-password'}
-          value={password} onChange={(e) => setPassword(e.target.value)} minLength={register ? 10 : 1} />
+        {!forgot && (
+          <>
+            <div className="row between"><label htmlFor="password">Password</label>
+              {!register && options.password_reset && <button type="button" className="link small" onClick={() => switchTo('forgot')}>Forgot password?</button>}</div>
+            <PasswordInput id="password" show={show} onToggle={() => setShow(!show)} autoComplete={register ? 'new-password' : 'current-password'}
+              value={password} onChange={(e) => setPassword(e.target.value)} minLength={register ? 10 : 1} />
+          </>
+        )}
         {register && <p className="muted small">At least 10 characters, mixing letters with numbers or symbols.</p>}
         {register && (
           <>
@@ -56,17 +86,23 @@ export default function Login({ onLogin }) {
               {mismatch ? 'The passwords are not the same yet.' : confirm ? 'The passwords match.' : 'Type the same password again.'}</p>
           </>
         )}
+        {notice && <p className="note-ok" role="status">{notice}</p>}
         <ErrorNote error={error} />
-        <button className="accent big full" disabled={busy || mismatch}>{busy ? 'One moment…' : register ? 'Create account' : 'Sign in'}</button>
+        {unconfirmed && options.email_verification && (
+          <button type="button" className="ghost full" disabled={busy || !email} onClick={resend}>Send the confirmation email again</button>
+        )}
+        <button className="accent big full" disabled={busy || mismatch}>{busy ? 'One moment…' : register ? 'Create account' : forgot ? 'Send the link' : 'Sign in'}</button>
         <p className="muted center-text">
-          {register ? 'Already have an account? ' : 'New here? '}
-          <button type="button" className="link" onClick={() => { setMode(register ? 'login' : 'register'); setError(null); setConfirm('') }}>
-            {register ? 'Sign in' : 'Create an account'}</button>
+          {register || forgot ? 'Already have an account? ' : 'New here? '}
+          <button type="button" className="link" onClick={() => switchTo(register || forgot ? 'login' : 'register')}>
+            {register || forgot ? 'Sign in' : 'Create an account'}</button>
         </p>
       </form>
     </div>
   )
 }
+
+export { PasswordInput }
 
 // A password box with a button to show or hide what was typed.
 function PasswordInput({ id, show, onToggle, invalid = false, describedBy, ...props }) {

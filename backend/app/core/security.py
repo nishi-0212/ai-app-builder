@@ -100,6 +100,32 @@ def decode_access_token(token: str, secret: str, settings: Settings) -> int:
         raise AuthenticationError("Invalid token subject") from exc
 
 
+def password_stamp(password_hash: str) -> str:
+    """Changes whenever the password changes, so a reset link works only once."""
+    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:16]
+
+
+def create_link_token(user_id: int, purpose: str, secret: str, settings: Settings, minutes: int,
+                      **claims: str) -> str:
+    """A signed, expiring token for an email link ("verify_email" or "reset_password")."""
+    now = datetime.now(UTC)
+    payload = {"sub": str(user_id), "type": purpose, "iat": now, "exp": now + timedelta(minutes=minutes), **claims}
+    return jwt.encode(payload, secret, algorithm=settings.jwt_algorithm)
+
+
+def decode_link_token(token: str, purpose: str, secret: str, settings: Settings) -> dict:
+    try:
+        payload = jwt.decode(token, secret, algorithms=[settings.jwt_algorithm],
+                             options={"require": ["exp", "sub", "iat"]})
+    except jwt.ExpiredSignatureError as exc:
+        raise AuthenticationError("This link has expired. Ask for a new one.") from exc
+    except jwt.PyJWTError as exc:
+        raise AuthenticationError("This link is not valid. Ask for a new one.") from exc
+    if payload.get("type") != purpose:
+        raise AuthenticationError("This link is not valid. Ask for a new one.")
+    return payload
+
+
 # ---- rate limiting -----------------------------------------------------------------
 
 

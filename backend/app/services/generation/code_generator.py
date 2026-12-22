@@ -25,6 +25,9 @@ Rules:
 - Use EXACTLY the module, function, class, route and file names given in the plan and in the files shown to you.
 - Only import packages listed in the architecture's dependencies (or the standard library), and only import
   names that actually exist in the project files shown to you.
+- A dependency file (requirements.txt, package.json) must list EVERY third-party package the code imports, with
+  the extras it needs: e.g. async SQLAlchemy needs "greenlet" (and "aiosqlite" for sqlite+aiosqlite), pydantic's
+  EmailStr needs "email-validator", FastAPI forms and file uploads need "python-multipart".
 - Never hardcode secrets or API keys; read configuration from environment variables with safe defaults.
 - The code must work on Windows (use pathlib / os.path, no shell-specific tricks).
 - If the file is intentionally empty (e.g. a package marker), output a single comment line
