@@ -829,3 +829,47 @@ body.resizing .sidebar, body.resizing .content { transition: none !important; }
 .app-frame iframe { display: block; width: 100%; height: min(70vh, 640px); border: 0; background: #fff; }
 @keyframes frame-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .app-frame { animation: none; } }
+
+/* ---- phones and tablets ------------------------------------------------------------------- */
+html, body { overflow-x: clip; }
+.tab-short, .only-mobile { display: none; }
+@media (max-width: 900px) {
+  /* the closed drawer is fully gone (nothing peeks in, and it can't be reached by keyboard) */
+  .sidebar { visibility: hidden; transition: transform .25s var(--ease), visibility 0s linear .25s; }
+  .sidebar.open { visibility: visible; transition: transform .25s var(--ease), visibility 0s; }
+  .welcome-field { inset: -32px -16px auto; width: calc(100% + 32px); }
+  .toasts { left: 12px; right: 12px; bottom: 12px; }
+  .toast { min-width: 0; }
+}
+@media (max-width: 640px) {
+  /* every section in reach: five equal tabs, icon over a short name */
+  .tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; overflow: visible; }
+  .tabs a { flex-direction: column; justify-content: center; gap: 3px; height: 52px; padding: 0 2px; font-size: .74rem; }
+  .tabs a .icon-svg { width: 17px; height: 17px; }
+  .tab-long { display: none; }
+  .tab-short { display: inline; }
+  .only-mobile { display: inline; }
+  .project-head h1 { font-size: 1.3rem; overflow-wrap: anywhere; }
+  .project-head > .row, .project-head .actions { width: 100%; }
+  /* 16px text: phones don't zoom in when a field is tapped */
+  input[type=text], input[type=url], input[type=email], input[type=password], input[type=search], select, textarea, input.search { font-size: 16px; }
+  .code-browser { min-height: 0; }
+  .viewer { min-height: 240px; }
+  .viewer .empty { padding: 28px 16px; }
+  pre.code, pre.terminal { font-size: 12px; }
+  .modal { padding: 18px 16px; }
+  .app-frame iframe { height: 64vh; }
+  .explore-head .row { width: 100%; }
+  .explore-head .row > .button, .explore-head .row > button { flex: 1 1 auto; justify-content: center; }
+}
+/* fingers need bigger targets than a mouse pointer */
+@media (pointer: coarse) {
+  button:not(.small):not(.icon-btn), .button:not(.small) { min-height: 40px; }
+  .side-nav a, .tree > div { min-height: 40px; display: flex; align-items: center; }
+}
+@media (max-width: 640px) {
+  .viewer { scroll-margin-top: 64px; }  /* clear of the sticky top bar */
+  .palette-hint, .palette-foot { display: none; }
+}
+/* keyboard shortcuts mean nothing on a touch screen */
+@media (pointer: coarse) { .side-search kbd { display: none; } }

@@ -310,6 +310,16 @@ There is no sign-in screen in local demo mode. With `DEMO_AUTO_LOGIN=true` in `b
 app uses a built-in demo user; this works on this computer only, never in production. Set it
 to `false` to show the sign-in and create-account page. API keys never reach the browser.
 
+### On phones and tablets
+
+The app works from about 360 px wide upward:
+- The side menu becomes a drawer, opened from the top bar.
+- The project tabs fit in one row, with short names under their icons.
+- Opening a file on the Code tab scrolls to it.
+- Form fields use 16 px text, so phones don't zoom in when you tap one.
+- Buttons get larger tap areas on touch screens, and keyboard-shortcut hints are hidden there.
+- No page scrolls sideways at 360, 375 or 768 px (checked in a browser).
+
 ## Tests
 
 ```powershell

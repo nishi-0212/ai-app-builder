@@ -126,10 +126,15 @@ export function CodeBrowser({ projectId, refreshKey }) {
   const [selected, setSelected] = useState(null)
   const [content, setContent] = useState(null)
   const [error, setError] = useState(null)
+  const viewerRef = useRef(null)
   useEffect(() => { api(`/api/projects/${projectId}/files`).then(setFiles).catch(setError) }, [projectId, refreshKey])
   const show = async (path) => {
     setSelected(path); setContent(null); setError(null)
     try { setContent(await api(`/api/projects/${projectId}/files/content?path=${encodeURIComponent(path)}`)) } catch (e) { setError(e) }
+    // On a phone the file opens below the list: bring it into view.
+    if (window.matchMedia?.('(max-width: 640px)').matches) {
+      requestAnimationFrame(() => viewerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    }
   }
   const rows = []
   const dirs = new Set()
@@ -152,10 +157,10 @@ export function CodeBrowser({ projectId, refreshKey }) {
         ))}
         {!files.length && <div className="muted pad">No files yet.</div>}
       </div>
-      <div className="viewer">
+      <div className="viewer" ref={viewerRef}>
         <ErrorNote error={error} />
         {content ? <><div className="viewer-title">{content.path}</div><pre className="code">{content.content}</pre></>
-          : <div className="empty">Choose a file on the left to read it.</div>}
+          : <div className="empty"><span className="hide-mobile">Choose a file on the left to read it.</span><span className="only-mobile">Choose a file above to read it.</span></div>}
       </div>
     </div>
   )

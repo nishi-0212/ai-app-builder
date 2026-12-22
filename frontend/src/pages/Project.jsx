@@ -14,13 +14,17 @@ function TabBar({ id, tab }) {
   const ref = useRef(null)
   return (
     <nav className="tabs" aria-label="Project sections" ref={ref}>
-      {TABS.map(([key, label, icon]) => <NavLink key={key} to={`/projects/${id}/${key}`} className={tab === key ? 'active' : ''}><Icon name={icon} size={14} />{label}</NavLink>)}
+      {TABS.map(([key, label, icon, short]) => (
+        <NavLink key={key} to={`/projects/${id}/${key}`} className={tab === key ? 'active' : ''} aria-label={label}>
+          <Icon name={icon} size={14} /><span className="tab-long">{label}</span><span className="tab-short" aria-hidden="true">{short}</span>
+        </NavLink>
+      ))}
       <SlidingIndicator activeSelector="a.active" watch={tab} className="tab-slider" />
     </nav>
   )
 }
 
-const TABS = [['overview', 'Overview', 'overview'], ['code', 'Code', 'code'], ['change', 'Make a change', 'edit'], ['test', 'Test it', 'play'], ['history', 'History', 'history']]
+const TABS = [['overview', 'Overview', 'overview', 'Overview'], ['code', 'Code', 'code', 'Code'], ['change', 'Make a change', 'edit', 'Change'], ['test', 'Test it', 'play', 'Test'], ['history', 'History', 'history', 'History']]
 const JOB_KIND = { generation: 'build', github_connect: 'import', github_analysis: 'import' }
 
 export default function Project() {
