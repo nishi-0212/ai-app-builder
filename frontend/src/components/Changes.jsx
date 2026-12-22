@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { api } from '../api.js'
 import { Details, DiffView, ErrorNote, Note, Progress, Spinner, when } from './ui.jsx'
 import { TestResult } from './Testing.jsx'
@@ -22,7 +23,8 @@ const CONFIRM = {
 }
 
 export function ChangeTab({ projectId, onChanged }) {
-  const [request, setRequest] = useState('')
+  const location = useLocation()
+  const [request, setRequest] = useState(() => (typeof location.state?.request === 'string' ? location.state.request.slice(0, 7900) : ''))
   const [work, setWork] = useState(null) // { job, mod }
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)

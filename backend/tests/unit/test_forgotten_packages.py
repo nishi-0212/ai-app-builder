@@ -34,3 +34,9 @@ def test_nothing_is_added_when_the_requirements_already_cover_it(tmp_path):
     comp = detect_components(tmp_path)[0]
     assert comp.forgotten == []
     assert not any("forgot" in s.label for s in comp.install)
+
+
+def test_session_middleware_gets_itsdangerous(tmp_path):
+    _write(tmp_path, {"requirements.txt": "fastapi\nuvicorn\n",
+                      "main.py": "from starlette.middleware.sessions import SessionMiddleware\n"})
+    assert detect_components(tmp_path)[0].forgotten == ["itsdangerous"]

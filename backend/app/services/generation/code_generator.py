@@ -28,6 +28,8 @@ Rules:
 - A dependency file (requirements.txt, package.json) must list EVERY third-party package the code imports, with
   the extras it needs: e.g. async SQLAlchemy needs "greenlet" (and "aiosqlite" for sqlite+aiosqlite), pydantic's
   EmailStr needs "email-validator", FastAPI forms and file uploads need "python-multipart".
+- Use only import paths that really exist (e.g. SessionMiddleware is in starlette.middleware.sessions, not
+  fastapi.middleware.sessions, and needs "itsdangerous").
 - Never hardcode secrets or API keys; read configuration from environment variables with safe defaults.
 - The code must work on Windows (use pathlib / os.path, no shell-specific tricks).
 - If the file is intentionally empty (e.g. a package marker), output a single comment line

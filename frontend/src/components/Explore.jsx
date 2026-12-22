@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { ErrorNote, Note, Progress, Spinner } from './ui.jsx'
 import { Icon } from './icons.jsx'
@@ -199,23 +199,35 @@ function WatchRun({ jobId, onDone }) {
 
 function RunEnded({ projectId, executionId, cli = false }) {
   const [e, setE] = useState(null)
+  const navigate = useNavigate()
   useEffect(() => { api(`/api/projects/${projectId}/executions/${executionId}`).then(setE).catch(() => {}) }, [projectId, executionId])
   if (!e) return null
   const output = ((e.output || '') + (e.error ? `\n${e.error}` : '')).trim()
+  const failed = !['cancelled', 'timeout', 'succeeded'].includes(e.status)
+  // Turn the crash into a change request; the fix is shown for review before anything is applied.
+  const askToFix = () => navigate(`/projects/${projectId}/change`, { state: { request:
+    `When I ${cli ? 'run' : 'start'} the app, it stops with the error below. Find the cause and fix it so the app ${cli ? 'runs' : 'starts'} `
+    + 'without errors. If a package is missing from the dependency file, add it there.\n\nWhat it printed (last lines):\n'
+    + output.slice(-3000) } })
+  const fixButton = failed && output && (
+    <div className="row"><button className="primary" onClick={askToFix}><Icon name="edit" size={13} />Ask the AI to fix this</button>
+      <span className="muted small">You'll see the fix before anything changes.</span></div>
+  )
   if (cli) {
     return (
       <>
         <p className="muted small">{e.status === 'succeeded' ? 'It printed:' : e.status === 'timeout' ? 'It was stopped after the time limit. It printed:' : 'It stopped with an error:'}</p>
         <pre className="terminal">{output || '(nothing)'}</pre>
+        {fixButton}
       </>
     )
   }
-  const ok = e.status === 'cancelled' || e.status === 'timeout' || e.status === 'succeeded'
   return (
-    <Note kind={ok ? 'info' : 'bad'}>
+    <Note kind={failed ? 'bad' : 'info'}>
       {e.status === 'cancelled' ? 'The app was stopped.' : e.status === 'timeout' ? 'The app was stopped after its time limit.'
-        : ok ? 'The app finished.' : 'The app stopped with an error. This is what it printed:'}
-      {!ok && output && <pre className="terminal">{output.slice(-3000)}</pre>}
+        : !failed ? 'The app finished.' : 'The app stopped with an error. This is what it printed:'}
+      {failed && output && <pre className="terminal">{output.slice(-3000)}</pre>}
+      {fixButton}
     </Note>
   )
 }

@@ -9,7 +9,7 @@ import Home from '../pages/Home.jsx'
 import { BuildBox } from '../pages/Build.jsx'
 import { DeleteDialog } from '../pages/Project.jsx'
 import { TestResult } from '../components/Testing.jsx'
-import { Review } from '../components/Changes.jsx'
+import { ChangeTab, Review } from '../components/Changes.jsx'
 import Settings from '../pages/Settings.jsx'
 import Login from '../pages/Login.jsx'
 import { fakeApi } from './fakeApi.js'
@@ -243,5 +243,17 @@ describe('sign up', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
     await waitFor(() => expect(signedIn?.id).toBe(5))
     expect(calls.find((c) => c.path === '/api/users/register').body).toEqual({ email: 'a@b.co', password: 'long-enough-pass-1' })
+  })
+})
+
+describe('fixing a crash', () => {
+  it('starts a change request with the error already filled in', async () => {
+    fakeApi({})
+    const request = 'When I start the app, it stops with the error below.\nModuleNotFoundError: No module named x'
+    render(<ToastProvider><MemoryRouter initialEntries={[{ pathname: '/projects/1/change', state: { request } }]}>
+      <Routes><Route path="/projects/:id/change" element={<ChangeTab projectId={1} />} /></Routes>
+    </MemoryRouter></ToastProvider>)
+    expect(screen.getByRole('textbox')).toHaveValue(request)
+    expect(screen.getByRole('button', { name: 'Suggest the change →' })).toBeEnabled()
   })
 })
