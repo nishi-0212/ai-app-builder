@@ -197,8 +197,14 @@ def host_node() -> tuple[str | None, str | None]:
     if not node:
         return None, None
     node_dir = Path(node).resolve().parent
-    for candidate in (node_dir / "node_modules/npm/bin/npm-cli.js", node_dir.parent / "lib/node_modules/npm/bin/npm-cli.js"):
-        if candidate.is_file():
+    candidates = [node_dir / "node_modules/npm/bin/npm-cli.js",          # Windows installer
+                  node_dir.parent / "lib/node_modules/npm/bin/npm-cli.js"]  # nodejs.org tarballs, nvm
+    npm = shutil.which("npm")
+    if npm:  # Debian/Ubuntu packages: /usr/bin/npm -> /usr/share/nodejs/npm/bin/npm-cli.js
+        real = Path(npm).resolve()
+        candidates += [real, real.parent / "npm-cli.js"]
+    for candidate in candidates:
+        if candidate.name == "npm-cli.js" and candidate.is_file():
             return str(Path(node).resolve()), str(candidate)
     return str(Path(node).resolve()), None
 
