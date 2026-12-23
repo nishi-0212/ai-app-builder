@@ -17,7 +17,8 @@ building or testing; none is hidden behind a fake success response.
 
 - Output quality and speed depend on free-tier models and their quotas. Gemini's daily free quota
   can run out after a few generations or modifications; requests then fall back to Groq or
-  OpenRouter `:free` models, or fail with a clear error. They never fall back to a paid model.
+  OpenRouter `:free` models, or fail with a clear error. A paid model is used only if a
+  Together API key is set (see the README).
 - Ollama (local inference) is supported but was **not tested live**, because it isn't installed on
   this machine. Its adapter is covered by mocked tests only.
 - Provider cooldowns are kept in memory. After a restart, each exhausted model costs one fast 429

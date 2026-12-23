@@ -88,7 +88,7 @@ export default function Landing() {
       <section className="l-hero">
         <DotField className="hero-field" spacing={26} />
         <div className="l-hero-copy">
-          <span className="eyebrow"><span className="eyebrow-dot" />Runs on your computer · free AI only</span>
+          <span className="eyebrow"><span className="eyebrow-dot" />Runs on your computer · works with free AI</span>
           <h1 className="l-title">Describe it.<br /><em>Get working,</em><br />tested software.</h1>
           <p className="l-lead">Tell the builder what you need in plain words. It designs the app, writes the code and the tests, and checks that everything works. Then keep improving it, one reviewed change at a time.</p>
           <div className="row">
@@ -97,7 +97,7 @@ export default function Landing() {
           </div>
           <ul className="l-assure">
             <li><Icon name="check" size={13} />No account needed on this computer</li>
-            <li><Icon name="check" size={13} />Never uses a paid service</li>
+            <li><Icon name="check" size={13} />Works with free AI services</li>
             <li><Icon name="check" size={13} />Nothing is published</li>
           </ul>
         </div>
@@ -107,7 +107,7 @@ export default function Landing() {
       <section className="l-facts reveal-up">
         <div><strong>About a minute</strong><span>from an idea to tested code</span></div>
         <div><strong>Every change</strong><span>shown to you before it lands</span></div>
-        <div><strong>Zero cost</strong><span>free AI services, or AI on this computer</span></div>
+        <div><strong>Free to start</strong><span>free AI services, or AI on this computer</span></div>
       </section>
 
       <section id="how" className="l-section">
@@ -159,7 +159,7 @@ export default function Landing() {
         <div>
           <span className="l-kicker light">Privacy and safety</span>
           <h2 className="l-h2">Your code stays <em>yours.</em></h2>
-          <p>The builder runs on this computer. It never publishes anything, never pushes to GitHub, and never switches to a paid AI service.</p>
+          <p>The builder runs on this computer. It never publishes anything and never pushes to GitHub. Paid AI is used only if you connect a service that charges, such as Together.</p>
         </div>
         <ul>
           <li><Icon name="lock" size={16} /><span><strong>Private projects stay private.</strong> Their code only goes to an online AI if you allow it.</span></li>
@@ -178,7 +178,7 @@ export default function Landing() {
 
       <footer className="l-foot">
         <span className="brand"><Mark size={20} /><span>AI App Builder</span></span>
-        <span>Runs on this computer · free AI services only · nothing is ever pushed or published</span>
+        <span>Runs on this computer · works with free AI services · nothing is ever pushed or published</span>
       </footer>
     </div>
   )
