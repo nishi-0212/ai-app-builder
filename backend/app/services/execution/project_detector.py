@@ -54,6 +54,8 @@ class Command:
     accepts_args: bool = False
     server: bool = False  # long-running; usually wants a port
     needs_tool: str | None = None  # installed into the environment by the install step (e.g. ruff)
+    build: list[str] | None = None  # run first, every time (e.g. "npm run build" before "next start")
+    production: bool = False  # NODE_ENV=production for the build and the command itself
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -332,15 +334,19 @@ def _node_component(root: Path, rel: str, files: list[str]) -> Component | None:
     if (base / "yarn.lock").is_file() or (base / "pnpm-lock.yaml").is_file():
         comp.notes.append("A yarn/pnpm lock file exists; npm is used and may resolve slightly different versions")
     verb = "ci" if comp.lockfile else "install"
-    comp.install.append(InstallStep(["{npm}", verb, "--ignore-scripts", "--no-audit", "--no-fund"],
+    # --include=dev: build tools (Next.js, TypeScript, Vite...) are usually dev dependencies
+    comp.install.append(InstallStep(["{npm}", verb, "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
                                     f"npm {verb} --ignore-scripts (package install scripts are NOT run)"))
     if deps or dev:
         comp.install_required_for += ["run", "test", "lint"]
 
     for name in ("start", "dev", "serve"):
         if name in scripts:
+            needs_build = name != "dev" and "build" in scripts and _needs_build(scripts[name])
             comp.commands.append(Command(f"npm:{name}", "run", ["{npm}", "run", name], f"npm run {name}",
-                                         accepts_args=True, server=name != "start" or _looks_like_server(scripts[name])))
+                                         accepts_args=True, server=name != "start" or _looks_like_server(scripts[name]),
+                                         build=["{npm}", "run", "build"] if needs_build else None,
+                                         production=needs_build))
     main = pkg.get("main") if isinstance(pkg.get("main"), str) else None
     entries = [main] if main and main in files else []
     entries += [f for f in NODE_ENTRY_CANDIDATES if f in files and f not in entries]
@@ -367,6 +373,16 @@ def _node_component(root: Path, rel: str, files: list[str]) -> Component | None:
         if name in scripts:
             comp.commands.append(Command(f"npm:{name}", "lint", ["{npm}", "run", name], f"npm run {name}"))
     return comp
+
+
+# Start commands that serve a production build, which "npm run build" must create first.
+_SERVES_A_BUILD = re.compile(
+    r"\b(?:next|nuxt|nuxi)\s+start\b|\b(?:vite|astro|nuxi)\s+preview\b|\bremix-serve\b|\breact-router-serve\b"
+    r"|\bng\s+serve\b.*production|\bnode\s+(?:\./)?(?:dist|build|\.output|out)/|\bserve\s+(?:-s\s+)?(?:dist|build|out)\b")
+
+
+def _needs_build(script: str) -> bool:
+    return bool(_SERVES_A_BUILD.search(script))
 
 
 def _looks_like_server(script: str) -> bool:

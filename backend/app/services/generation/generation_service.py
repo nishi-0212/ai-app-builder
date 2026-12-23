@@ -40,6 +40,7 @@ from app.models.conversation import Conversation
 from app.models.generation import ACTIVE_GENERATION_STATUSES, Generation
 from app.models.jobs import Job
 from app.models.project import Project
+from app.services.project_count import counted_projects
 from app.models.usage import UsageRecord
 from app.models.user import User
 from app.schemas.generation import ArchitecturePlan, PlannedFile, RequirementAnalysis, ValidationReport
@@ -84,7 +85,7 @@ class GenerationService:
     def start(self, session, user: User, body: GenerateIn) -> tuple[Project, Generation, str]:
         prompt = normalize_prompt(body.prompt, self.settings)
         self._check_provider(body.provider)
-        projects = session.scalar(select(func.count(Project.id)).where(Project.user_id == user.id)) or 0
+        projects = counted_projects(session, user.id)
         if projects >= self.settings.max_projects_per_user:
             raise UsageLimitExceededError(
                 f"Project limit reached ({self.settings.max_projects_per_user}); delete a project first",

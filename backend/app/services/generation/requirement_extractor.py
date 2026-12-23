@@ -23,6 +23,9 @@ Rules:
 - Every app is delivered as a web application (a backend plus pages in the browser), even when the description
   says "command line", "script" or "API": turn typed commands into pages, forms and buttons, set category to
   "web application", and include requirements for the user interface.
+- The summary is shown to the user as "About this app": describe the app that WILL be built, in plain words,
+  using your assumed defaults as decisions. Never write that something "will be clarified", "is to be decided",
+  "depends on the client" or similar; the reader is the client.
 - Keep app_name short (2-4 words)."""
 
 

@@ -31,14 +31,28 @@ def _owned_job(session, user, job_id: str) -> Job:
     return job
 
 
+def _out(request: Request, job: Job) -> JobOut:
+    out = JobOut.model_validate(job)
+    if job.status == "queued":
+        state = request.app.state
+        for runner in (state.runner, state.execution_runner, state.app_runner):
+            position = runner.queue_position(job.id)
+            if position is not None:
+                out.queue_position = position
+                break
+    return out
+
+
 @router.get("", response_model=list[JobOut])
-def list_jobs(user: CurrentUser, session: SessionDep, limit: int = Query(20, ge=1, le=100)) -> list[Job]:
-    return list(session.scalars(select(Job).where(Job.user_id == user.id).order_by(Job.created_at.desc()).limit(limit)))
+def list_jobs(user: CurrentUser, session: SessionDep, request: Request,
+              limit: int = Query(20, ge=1, le=100)) -> list[JobOut]:
+    jobs = session.scalars(select(Job).where(Job.user_id == user.id).order_by(Job.created_at.desc()).limit(limit))
+    return [_out(request, job) for job in jobs]
 
 
 @router.get("/{job_id}", response_model=JobOut)
-def get_job(job_id: str, user: CurrentUser, session: SessionDep) -> Job:
-    return _owned_job(session, user, job_id)
+def get_job(job_id: str, user: CurrentUser, session: SessionDep, request: Request) -> JobOut:
+    return _out(request, _owned_job(session, user, job_id))
 
 
 @router.get("/{job_id}/logs", response_model=list[JobEventOut])
@@ -53,7 +67,8 @@ def cancel_job(job_id: str, user: CurrentUser, session: SessionDep, request: Req
     job = _owned_job(session, user, job_id)
     if job.is_finished:
         raise ConflictError(f"Job already {job.status}")
-    live = request.app.state.runner.cancel(job_id) or request.app.state.execution_runner.cancel(job_id)
+    state = request.app.state
+    live = state.runner.cancel(job_id) or state.execution_runner.cancel(job_id) or state.app_runner.cancel(job_id)
     if not live:
         # Not running in this process (e.g. queued before a restart): finish it here.
         request.app.state.jobs.finish(job_id, "cancelled", message="Cancelled")

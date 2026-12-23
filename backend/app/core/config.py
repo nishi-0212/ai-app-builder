@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     ai_max_models_per_provider: int = Field(default=3, ge=1, le=5)
     ai_max_retry_after_wait_seconds: float = 30.0
     ai_rate_limit_cooldown_seconds: float = 60.0
+    # When this many different models of one service fail within two minutes, the whole service is skipped.
+    ai_provider_failures_before_pause: int = Field(default=3, ge=2)
+    ai_provider_pause_seconds: float = 600.0
+    ai_remember_cooldowns: bool = True  # long pauses survive a restart (saved in the data folder)
     ai_quota_cooldown_seconds: float = 3600.0
     # A model that answered "overloaded" (503) or timed out is skipped for this long.
     ai_overload_cooldown_seconds: float = 60.0
@@ -241,7 +245,8 @@ class Settings(BaseSettings):
     execution_max_run_timeout_seconds: int = Field(default=3600, ge=1)
     execution_test_timeout_seconds: int = Field(default=600, ge=1)
     execution_install_timeout_seconds: int = Field(default=1800, ge=1)  # slow free servers need longer
-    execution_max_concurrent: int = Field(default=2, ge=1)
+    execution_max_concurrent: int = Field(default=2, ge=1)  # setup, tests and checks at once
+    execution_max_running_apps: int = Field(default=2, ge=1)  # started web apps at once (they hold memory)
     # stdout/stderr kept in the database per execution (the tail); the full log file is capped separately.
     execution_output_max_chars: int = Field(default=100_000, ge=1_000)
     execution_log_max_bytes: int = Field(default=5_000_000, ge=10_000)

@@ -30,7 +30,7 @@ export default function Home() {
     <>
       <section className="welcome">
         <DotField className="welcome-field" />
-        <span className="eyebrow"><span className="eyebrow-dot" />Free AI · runs on your computer</span>
+        <span className="eyebrow"><span className="eyebrow-dot" />Free AI first · you approve every change</span>
         <h1 className="display">What do you want to <em>build?</em></h1>
         <p className="lead">Describe it in plain words. The AI designs it, writes the code and tests, and checks that it works.</p>
         <div className="composer"><BuildBox big /></div>

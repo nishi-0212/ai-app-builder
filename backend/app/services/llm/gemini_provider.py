@@ -68,7 +68,14 @@ class GeminiProvider(BaseProvider):
             "API_KEY_INVALID" in response.text or "API key not valid" in response.text
         ):
             raise ProviderError(self.name, ErrorKind.AUTH, "API key not valid", status_code=400)
-        super()._raise_for_response(response)
+        try:
+            super()._raise_for_response(response)
+        except ProviderError as error:
+            detail = _quota_detail(response.text) if response.status_code == 429 else ""
+            if detail:
+                error.message = f"{error.message.split(' For more information')[0]} {detail}"
+                error.args = (error.message,)
+            raise
 
     @staticmethod
     def _retry_after(response: httpx.Response, body: str) -> float | None:
@@ -184,3 +191,30 @@ class GeminiProvider(BaseProvider):
             if text:
                 yield StreamChunk(text=text)
         yield StreamChunk(finish_reason=finish, usage=usage or TokenUsage())
+
+
+def _quota_detail(body: str) -> str:
+    """Gemini says only "You exceeded your current quota"; its details say which limit, so the reason is clear
+    (e.g. "daily free limit: 20 requests per day for this model; it resets in about 20 h")."""
+    try:
+        details = json.loads(body).get("error", {}).get("details", [])
+    except (ValueError, AttributeError):
+        return ""
+    limit_text, wait = "", None
+    for item in details if isinstance(details, list) else []:
+        for violation in item.get("violations", []) or []:
+            quota_id = str(violation.get("quotaId", ""))
+            value = violation.get("quotaValue")
+            per = "per day" if "PerDay" in quota_id else "per minute" if "PerMinute" in quota_id else ""
+            what = "tokens" if "Token" in quota_id else "requests"
+            if per and value is not None:
+                limit_text = f"({'daily' if per == 'per day' else 'per-minute'} free limit: {value} {what} {per} for this model"
+        match = re.match(r"(\d+(?:\.\d+)?)s$", str(item.get("retryDelay", "")))
+        if match:
+            wait = float(match.group(1))
+    if not limit_text:
+        return ""
+    if wait:
+        limit_text += f"; it resets in about {wait / 3600:.0f} h" if wait >= 5400 else f"; try again in {wait:.0f} s"
+    return limit_text + ")"
+

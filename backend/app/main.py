@@ -78,7 +78,10 @@ def create_app(
     modification_service = ModificationService(settings, db, manager, job_store, runner, github_service.git)
     # Executions get their own concurrency limit: a long-running app must not block AI generation jobs.
     execution_runner = LocalJobRunner(job_store, max_concurrency=settings.execution_max_concurrent)
-    execution_service = ExecutionService(settings, db, job_store, execution_runner, DockerManager(settings))
+    # Started web apps run for up to 30 minutes: their own slots, so setup and tests never wait behind them.
+    app_runner = LocalJobRunner(job_store, max_concurrency=settings.execution_max_running_apps)
+    execution_service = ExecutionService(settings, db, job_store, execution_runner, DockerManager(settings),
+                                         app_runner=app_runner)
     repair_moved_projects(db, settings)  # the app's folder may have been renamed or moved since the last start
     # Work left running by a previous process can never finish: report it honestly.
     interrupted = (job_store.recover_interrupted() + generation_service.recover_interrupted()
@@ -91,6 +94,7 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         logger.info("Starting %s %s (%s)", settings.app_name, settings.app_version, settings.environment)
         yield
+        await app_runner.shutdown()
         await execution_runner.shutdown()
         await runner.shutdown()
         await manager.aclose()
@@ -116,6 +120,7 @@ def create_app(
     app.state.modification = modification_service
     app.state.execution = execution_service
     app.state.execution_runner = execution_runner
+    app.state.app_runner = app_runner
 
     app.add_middleware(
         _AppCORS,
@@ -140,4 +145,4 @@ def create_app(
     return app
 
 
-# Run with:  python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+# Run with:  python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000

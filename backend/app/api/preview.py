@@ -6,6 +6,7 @@ See ``app/services/execution/preview.py`` for the safety rules (signed short-liv
 from __future__ import annotations
 
 import asyncio
+import functools
 import mimetypes
 from collections import OrderedDict
 from http.cookies import CookieError, SimpleCookie
@@ -147,6 +148,13 @@ def _target(request: Request, project_id: int, user_id: int) -> dict[str, Any]:
         return {"port": None, "keep_prefix": False, "static": static}
 
 
+@functools.cache
+def _tls():
+    """Built once: making it loads every trusted certificate (over a second on Windows), and a page asks for
+    dozens of files. Each request still gets its own client, so cookies never pass between users."""
+    return httpx.create_ssl_context()
+
+
 async def _proxy(request: Request, target: dict[str, Any], path: str, base: str, headers: dict[str, str],
                  project_id: int, *, probe: bool = False) -> Response:
     upstream_path = (base + path) if target["keep_prefix"] else ("/" + path)
@@ -167,7 +175,9 @@ async def _proxy(request: Request, target: dict[str, Any], path: str, base: str,
     if jar:
         sent["cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=3.0), follow_redirects=False) as client:
+        tls = await asyncio.to_thread(_tls)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=3.0), follow_redirects=False,
+                                     verify=tls) as client:
             upstream = await client.request("GET" if probe else request.method, url, headers=sent, content=body or None)
     except httpx.ConnectError:
         return _message("The app is still starting (or has stopped). Wait a moment and reload.", headers, status=502)

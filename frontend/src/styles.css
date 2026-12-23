@@ -935,3 +935,13 @@ pre.md-code.plain { white-space: pre-wrap; }
 .markdown .md-table { overflow-x: auto; margin: 0 0 14px; }
 .markdown table { border-collapse: collapse; font-size: .92em; }
 .markdown th, .markdown td { border: 1px solid var(--line-2); padding: 6px 10px; text-align: left; }
+
+/* Features of a build that did not finish: planned, not done (no green tick) */
+ul.ticks.planned li::before { background: transparent; border: 1.5px dashed var(--line-3); box-sizing: border-box; }
+ul.ticks.planned li::after { display: none; }
+
+/* Sidebar "Recent": every row stays inside the sidebar; long names end in "…" (full name on hover) */
+.side-nav, .side-section { min-width: 0; }
+.side-nav a { min-width: 0; overflow: hidden; }
+.side-nav.recent .truncate { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-nav.recent a > :not(.truncate) { flex: none; }

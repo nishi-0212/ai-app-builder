@@ -20,6 +20,7 @@ from app.core.security import (
 from app.models._common import utcnow
 from app.models.modification import Modification
 from app.models.project import Project
+from app.services.project_count import counted_projects
 from app.models.user import User
 from app.schemas.users import (
     AuthOptionsOut,
@@ -227,7 +228,7 @@ def usage(user: CurrentUser, session: SessionDep, settings: SettingsDep, request
     tracker: UsageTracker = request.app.state.usage
     summary = tracker.user_summary(user.id)
     today = start_of_utc_day()
-    projects = session.scalar(select(func.count(Project.id)).where(Project.user_id == user.id)) or 0
+    projects = counted_projects(session, user.id)
     generations_today = request.app.state.generation.generations_today(session, user.id)
     modifications_today = session.scalar(
         select(func.count(Modification.id)).where(Modification.user_id == user.id, Modification.created_at >= today)

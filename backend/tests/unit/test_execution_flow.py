@@ -344,3 +344,41 @@ def test_recheck_after_a_dependency_fix_installs_first(py_env: Env) -> None:
         execution, _job = service.start_tests_after_apply(session, user, project, mod, True)
         assert execution.kind == "install" and execution.details["then"] == "tests_after_apply"
         assert execution.modification_id == mod.id
+
+
+BUILT_FILES = {
+    "package.json": json.dumps({"name": "built-app", "version": "1.0.0",
+                                "scripts": {"build": "node build.js", "start": "node dist/app.js"}}),
+    "build.js": ("const fs = require('fs');\nfs.mkdirSync('dist', { recursive: true });\n"
+                 "fs.writeFileSync('dist/app.js', `console.log('built with ' + ${JSON.stringify(process.env.NODE_ENV)} + "
+                 "', running with ' + process.env.NODE_ENV)`);\nconsole.log('build NODE_ENV=' + process.env.NODE_ENV);\n"),
+}
+
+
+def test_a_start_that_serves_a_build_builds_first_in_production(tmp_path: Path, fake_ai: FakeAI) -> None:
+    from app.services.execution.project_detector import detect_components
+
+    env = make_env(tmp_path, fake_ai, BUILT_FILES)
+    try:
+        start = detect_components(env.root)[0].command("npm:start")
+        assert start.build == ["{npm}", "run", "build"] and start.production
+        done = env.execute("run", command="npm:start")
+        assert done["status"] == "succeeded", done
+        assert "built with production, running with production" in done["output"]
+        assert not (env.root / "dist").exists()  # built in the sandbox copy, never in the project
+
+        (env.root / "build.js").write_text("process.exit(3)\n", encoding="utf-8")
+        failed = env.execute("run", command="npm:start")
+        assert failed["status"] == "failed" and failed["details"]["build_failed"]
+        job = env.client.get(f"/api/jobs/{failed['job_id']}", headers=env.headers).json()
+        assert job["error"].startswith("The app could not be built")
+    finally:
+        env.client.__exit__(None, None, None)
+
+
+def test_only_production_starts_get_a_build_step(tmp_path: Path) -> None:
+    from app.services.execution.project_detector import _needs_build
+
+    assert _needs_build("next start") and _needs_build("next start -p $PORT") and _needs_build("vite preview")
+    assert _needs_build("node dist/index.js") and _needs_build("serve -s build")
+    assert not _needs_build("next dev") and not _needs_build("node server.js") and not _needs_build("vite")

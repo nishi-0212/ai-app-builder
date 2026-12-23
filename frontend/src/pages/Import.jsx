@@ -33,7 +33,7 @@ export function ImportBox() {
         <button className="primary" disabled={busy || !url.trim()}>{busy ? 'Opening…' : 'Open project'}</button>
       </div>
       <p className="muted small">Example: <button type="button" className="link" onClick={() => setUrl('https://github.com/expressjs/cors')}>github.com/expressjs/cors</button>.
-        {' '}Your copy stays on this computer; nothing is ever sent back to GitHub.{' '}
+        {' '}Your copy stays in this app; nothing is ever sent back to GitHub.{' '}
         <button type="button" className="link" onClick={() => setMore(!more)} aria-expanded={more}>{more ? 'Fewer options' : 'Private project or another branch?'}</button></p>
       {more && (
         <div className="options">
@@ -44,11 +44,11 @@ export function ImportBox() {
               <input id="token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Read-only GitHub token" /></div>
           </div>
           {token && <label className="check"><input type="checkbox" checked={saveToken} onChange={(e) => setSaveToken(e.target.checked)} />
-            <span>Remember the token (stored encrypted on this computer)</span></label>}
+            <span>Remember the token (stored encrypted)</span></label>}
           <label className="check"><input type="checkbox" checked={cloudOK} disabled={privateAI} onChange={(e) => setCloudOK(e.target.checked)} />
             <span>For a private project: allow online AI services to read a summary of it. Without this, private projects use on-device AI only.</span></label>
           <label className="check"><input type="checkbox" checked={privateAI} onChange={(e) => setPrivateAI(e.target.checked)} />
-            <span>Keep this project on this computer: on-device AI only, even if it's public</span></label>
+            <span>Keep this project private: on-device AI only, even if it's public</span></label>
         </div>
       )}
       <ErrorNote error={error} />

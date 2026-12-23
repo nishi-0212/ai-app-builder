@@ -73,6 +73,14 @@ class LocalJobRunner:
         self.store = store
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._waiting: list[str] = []  # queued jobs, in the order they will start
+
+    def queue_position(self, job_id: str) -> int | None:
+        """1 for the next job to start, 2 for the one after, ...; None if it is not waiting here."""
+        try:
+            return self._waiting.index(job_id) + 1
+        except ValueError:
+            return None
 
     @property
     def active_jobs(self) -> list[str]:
@@ -86,11 +94,23 @@ class LocalJobRunner:
 
     async def _run(self, job_id: str, fn: JobFunction) -> None:
         ctx = JobContext(self.store, job_id)
+        self._waiting.append(job_id)
         try:
-            async with self._semaphore:
+            if self._semaphore.locked():
+                self.store.event(job_id, "Waiting for another job to finish")
+            await self._semaphore.acquire()
+        except asyncio.CancelledError:  # stopped while waiting for a slot
+            self._waiting.remove(job_id)
+            self.store.finish(job_id, "cancelled", message="Cancelled")
+            return
+        self._waiting.remove(job_id)
+        try:
+            try:
                 ctx.raise_if_cancelled()
                 self.store.mark_running(job_id)
                 result = await fn(ctx)
+            finally:
+                self._semaphore.release()
             self.store.finish(job_id, "succeeded", message="Completed", result=result)
         except (asyncio.CancelledError, JobCancelled):
             self.store.finish(job_id, "cancelled", message="Cancelled")

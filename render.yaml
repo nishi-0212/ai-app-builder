@@ -41,7 +41,9 @@ services:
         value: "false"
       - key: EXECUTION_BACKEND        # no Docker inside Render: the restricted runner is used
         value: host
-      - key: EXECUTION_MAX_CONCURRENT # 512 MB of memory on the free plan
+      - key: EXECUTION_MAX_CONCURRENT # 512 MB of memory on the free plan: setup and tests, one at a time
+        value: "1"
+      - key: EXECUTION_MAX_RUNNING_APPS # started web apps, one at a time (separate from setup and tests)
         value: "1"
       - key: MAX_CONCURRENT_GENERATION_JOBS
         value: "1"

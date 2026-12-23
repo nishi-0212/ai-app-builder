@@ -220,7 +220,7 @@ def venv_has_package(venv: Path, package: str) -> bool:
 
 # ---------------------------------------------------------------------------------- environments
 def host_env(paths: ExecutionPaths, *, cwd: Path, venv: Path | None, node: str | None,
-             port: int | None) -> dict[str, str]:
+             port: int | None, node_env: str = "development") -> dict[str, str]:
     """A minimal environment: nothing of the backend's own (no API keys, tokens or user profile)."""
     env = {k: os.environ[k] for k in SAFE_ENV_FROM_HOST if k in os.environ}
     system_root = os.environ.get("SYSTEMROOT", r"C:\Windows")
@@ -244,7 +244,7 @@ def host_env(paths: ExecutionPaths, *, cwd: Path, venv: Path | None, node: str |
         "npm_config_fund": "false", "npm_config_audit": "false",
         "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_INPUT": "1", "PIP_PROGRESS_BAR": "off",
         "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-        "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0", "NODE_ENV": "development",
+        "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0", "NODE_ENV": node_env,
     })
     if venv is not None:
         env["VIRTUAL_ENV"] = str(venv)
@@ -256,7 +256,7 @@ def host_env(paths: ExecutionPaths, *, cwd: Path, venv: Path | None, node: str |
     return env
 
 
-def docker_env(*, venv: str | None, port: int | None) -> dict[str, str]:
+def docker_env(*, venv: str | None, port: int | None, node_env: str = "development") -> dict[str, str]:
     path = ([f"{venv}/bin"] if venv else []) + ["node_modules/.bin", "/usr/local/sbin", "/usr/local/bin",
                                                  "/usr/sbin", "/usr/bin", "/sbin", "/bin"]
     env = {
@@ -265,7 +265,7 @@ def docker_env(*, venv: str | None, port: int | None) -> dict[str, str]:
         "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_INPUT": "1", "PIP_CACHE_DIR": "/cache/pip-cache",
         "PIP_PROGRESS_BAR": "off", "npm_config_progress": "false",
         "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "CI": "1", "NO_COLOR": "1", "FORCE_COLOR": "0",
-        "NODE_ENV": "development",
+        "NODE_ENV": node_env,
     }
     if venv:
         env["VIRTUAL_ENV"] = venv

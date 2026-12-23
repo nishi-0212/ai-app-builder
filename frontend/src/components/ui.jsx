@@ -10,12 +10,12 @@ export const STEPS = {
   change: [[0, 'Reading the project'], [20, 'Planning the change'], [45, 'Writing the change'], [75, 'Double-checking it']],
   install: [[0, 'Preparing a safe test area'], [10, 'Downloading the libraries it needs']],
   test: [[0, 'Preparing a safe test area'], [10, 'Running the checks']],
-  run: [[0, 'Preparing a safe area'], [10, 'Running the app']],
+  run: [[0, 'Preparing a safe area'], [8, 'Building the app (when it needs it)'], [10, 'Running the app']],
 }
 
 const TIPS = {
   build: ['Tip: you can rename the project once it is built.', 'Every app comes with its own tests, so you can check it in one click.',
-    'Nothing is published: the code stays on this computer.', 'After it is built, ask for changes in plain words.'],
+    'Nothing is published: the code stays in this app until you download it.', 'After it is built, ask for changes in plain words.'],
   import: ['The original repository is never changed.', 'Private code only goes to a cloud AI if you allowed it.',
     'Next: ask a question about the code, or request a change.'],
   change: ['You will see every line before anything is changed.', 'Any change can be undone later from History.'],
@@ -23,6 +23,7 @@ const TIPS = {
 // Follows a background job and shows it as a checklist. Calls onDone(finalJob) once.
 export function Progress({ jobId, kind, title, onDone }) {
   const [progress, setProgress] = useState(0)
+  const [job, setJob] = useState(null) // the server's view: queued (with its place in line), start time
   const [final, setFinal] = useState(null)
   const [error, setError] = useState(null)
   const doneRef = useRef(onDone)
@@ -47,10 +48,28 @@ export function Progress({ jobId, kind, title, onDone }) {
       .catch((e) => { if (e.name !== 'AbortError') setError(e) })
     return () => controller.abort()
   }, [jobId])
+  // Waiting in line, and the real start time, come from the server (so coming back to the page keeps counting).
+  useEffect(() => {
+    let alive = true
+    let timer
+    const load = async () => {
+      try {
+        const j = await api(`/api/jobs/${jobId}`)
+        if (!alive) return
+        setJob(j)
+        if (j.progress != null) setProgress((p) => Math.max(p, j.progress))
+        if (!['queued', 'running'].includes(j.status)) return
+      } catch { /* try again */ }
+      if (alive) timer = setTimeout(load, 3000)
+    }
+    load()
+    return () => { alive = false; clearTimeout(timer) }
+  }, [jobId])
   const steps = STEPS[kind] || STEPS.change
   const current = steps.reduce((idx, [at], i) => (progress >= at ? i : idx), 0)
   const done = final?.status === 'succeeded'
-  const elapsed = useElapsed(!final)
+  const waiting = !final && job?.status === 'queued'
+  const elapsed = useElapsed(!final && Boolean(job), job?.started_at || job?.created_at)
   const tips = TIPS[kind] || []
   const tip = tips.length ? tips[Math.floor(elapsed / 6) % tips.length] : null
   return (
@@ -59,7 +78,9 @@ export function Progress({ jobId, kind, title, onDone }) {
         <div className="orb" aria-hidden="true">{done ? <Icon name="check" size={18} strokeWidth={2.4} /> : final ? <Icon name="x" size={18} strokeWidth={2.4} /> : <span className="orb-spin" />}</div>
         <div className="min0 grow">
           <h3>{title}</h3>
-          <span className="muted small">{final ? (done ? 'Finished' : 'Stopped') : `${steps[current][1]}…`} · {clock(elapsed)}</span>
+          <span className="muted small">{final ? (done ? 'Finished' : 'Stopped')
+            : waiting ? `Waiting for another job to finish${job.queue_position ? (job.queue_position === 1 ? ' (next in line)' : ` (number ${job.queue_position} in line)`) : ''}`
+              : `${steps[current][1]}…`} · {clock(elapsed)}</span>
         </div>
         <span className="pct" aria-label={`${Math.round(progress)} percent`}>{Math.round(progress)}%</span>
         {!final && <button className="ghost small" onClick={() => api(`/api/jobs/${jobId}/cancel`, { method: 'POST' }).catch(() => {})}>Stop</button>}
@@ -68,7 +89,7 @@ export function Progress({ jobId, kind, title, onDone }) {
       <ul className="steps">
         {steps.map(([, label], i) => {
           const ranCheck = final && ['test', 'run'].includes(kind) && ['failed', 'timeout'].includes(final.status) // the result card explains it
-          const state = done || ranCheck || i < current ? 'done' : final ? (i === current ? 'stopped' : 'todo') : i === current ? 'now' : 'todo'
+          const state = done || ranCheck || i < current ? 'done' : final ? (i === current ? 'stopped' : 'todo') : i === current && !waiting ? 'now' : 'todo'
           return <li key={label} className={state}><span className="dot">{state === 'done' ? <Icon name="check" size={11} strokeWidth={3} /> : state === 'stopped' ? '!' : i + 1}</span>{label}</li>
         })}
       </ul>

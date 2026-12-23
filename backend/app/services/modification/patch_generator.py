@@ -43,7 +43,8 @@ the new lines that replace them
 >>>>>>> REPLACE
 
 Rules:
-- Make minimal, targeted edits; do not reformat or rewrite code you are not changing.
+- Make minimal, targeted edits; do not reformat or rewrite code you are not changing. When the planned change
+  is a visible design improvement, change as much of the styling as the plan describes.
 - Each SEARCH must match exactly one place: include a few unchanged neighbouring lines if needed.
 - Keep SEARCH short (only the lines around the change), in file order, and never overlapping.
 - To insert code, SEARCH for the lines where it goes and repeat them in REPLACE with the new code.

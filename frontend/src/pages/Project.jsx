@@ -144,7 +144,7 @@ export function DeleteDialog({ project, onClose, onDone }) {
   return (
     <Modal title="Delete this project?" onClose={onClose}>
       <form onSubmit={remove}>
-        <p>This permanently removes <strong>{project.name}</strong> and its files from this computer.
+        <p>This permanently removes <strong>{project.name}</strong> and its files from this app.
           {project.project_type === 'github' && ' The original project on GitHub is not affected.'}</p>
         <label htmlFor="confirm-name">Type the project name to confirm</label>
         <input id="confirm-name" type="text" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={project.name} autoComplete="off" />
@@ -166,7 +166,7 @@ function Overview({ project, onJob }) {
   const explore = !isGit && project.status === 'ready' && <ExploreApp projectId={project.id} />
   if (error) return <>{explore}<ErrorNote error={error} /></>
   if (!info) return <Spinner label="Loading…" />
-  return isGit ? <><RepoOverview summary={info} projectId={project.id} /><ReadmeCard projectId={project.id} refreshKey={project.updated_at} title="Its README" /></>
+  return isGit ? <><RepoOverview summary={info} project={project} onJob={onJob} /><ReadmeCard projectId={project.id} refreshKey={project.updated_at} title="Its README" /></>
     : <>{explore}<AppOverview project={project} gen={info} onJob={onJob} /></>
 }
 
@@ -188,8 +188,9 @@ function AppOverview({ project, gen, onJob }) {
           <p className="lead"><RichText text={req.summary || project.description || gen.prompt} /></p>
           {req.functional_requirements?.length > 0 && (
             <>
-              <h3>What it can do</h3>
-              <ul className="ticks">{req.functional_requirements.map((r, i) => <li key={i}><RichText text={typeof r === 'string' ? r : r.description || r.title} /></li>)}</ul>
+              <h3>{project.status === 'ready' ? 'What it can do' : 'Planned features'}</h3>
+              {project.status !== 'ready' && <p className="muted small">The build hasn't finished, so these are what was planned, not what works yet.</p>}
+              <ul className={project.status === 'ready' ? 'ticks' : 'ticks planned'}>{req.functional_requirements.map((r, i) => <li key={i}><RichText text={typeof r === 'string' ? r : r.description || r.title} /></li>)}</ul>
             </>
           )}
         </div>
@@ -241,13 +242,27 @@ function Questions({ project, gen, onJob }) {
   )
 }
 
-function RepoOverview({ summary, projectId }) {
+function RepoOverview({ summary, project, onJob }) {
+  const projectId = project.id
+  const [retryError, setRetryError] = useState(null)
   const a = summary.analysis || {}
   const ai = typeof summary.ai_summary === 'object' && summary.ai_summary ? summary.ai_summary : null
   const repo = summary.repository || {}
   const langs = Object.keys(a.stats?.by_language || {})
   const list = (x) => (Array.isArray(x) ? x : x ? [x] : [])
+  const ready = project.status === 'ready'
+  const importFailed = ['failed', 'cancelled'].includes(project.status) && !repo.cloned_at
+  const tryAgain = async () => {
+    try { onJob({ id: (await api(`/api/github/${projectId}/retry`, { method: 'POST' })).job_id, kind: 'import' }) } catch (e) { setRetryError(e) }
+  }
   return (
+    <>
+    {importFailed && (
+      <Note kind="bad">The import didn't finish{repo.last_error ? `: ${repo.last_error}` : '.'}{' '}
+        <button className="primary small" onClick={tryAgain}>Try again</button>
+        <span className="muted small"> A failed import doesn't count toward your project limit.</span></Note>
+    )}
+    <ErrorNote error={retryError} />
     <div className="grid-main">
       <div className="card">
         <h2>What this project is</h2>
@@ -272,11 +287,20 @@ function RepoOverview({ summary, projectId }) {
           {(a.frameworks || []).length > 0 && <><dt>Uses</dt><dd>{a.frameworks.map((f) => <span key={f.name || f} className="pill static">{f.name || f}</span>)}</dd></>}
           {repo.url && <><dt>Source</dt><dd><a href={repo.url} target="_blank" rel="noreferrer">GitHub <Icon name="external" size={12} /></a></dd></>}
         </dl>
-        <div className="stack">
-          <Link className="button primary" to={`/projects/${projectId}/change`}>Ask for a change →</Link>
-          <Link className="button" to={`/projects/${projectId}/test`}>Run its tests</Link>
-        </div>
+        {ready ? (
+          <div className="stack">
+            <Link className="button primary" to={`/projects/${projectId}/change`}>Ask for a change →</Link>
+            <Link className="button" to={`/projects/${projectId}/test`}>Run its tests</Link>
+          </div>
+        ) : (
+          <div className="stack">
+            <button className="primary" disabled title="The project has to be imported first">Ask for a change →</button>
+            <button disabled title="The project has to be imported first">Run its tests</button>
+            <p className="muted small">These work once the project has been imported.</p>
+          </div>
+        )}
       </div>
     </div>
+    </>
   )
 }

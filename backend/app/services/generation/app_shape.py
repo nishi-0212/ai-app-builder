@@ -19,6 +19,9 @@ The shape (keep to it exactly):
 - Frontend: plain HTML, CSS and JavaScript (no build step, no React, no npm) in static/index.html,
   static/style.css and static/app.js. main.py serves static/index.html at GET / (FileResponse) and mounts
   StaticFiles at /static. Pages refer to "/static/style.css" and "/static/app.js".
+- Keep every file small enough to write in one answer (about 300 lines at most). If the frontend script would
+  be longer, split it into several files (e.g. static/api.js for the API calls and static/app.js for the page),
+  each loaded with its own <script> tag in order; split long CSS the same way.
 - static/app.js calls the API with fetch("/api/...") and JSON, updates the page without reloading, shows
   loading, empty and error states, and validates input before sending it.
 - The page looks finished and modern: a clear layout, readable typography, spacing, hover and focus states,

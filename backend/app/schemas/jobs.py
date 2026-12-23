@@ -22,6 +22,7 @@ class JobOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    queue_position: int | None = None  # while queued: 1 = next to start
 
 
 class JobEventOut(BaseModel):

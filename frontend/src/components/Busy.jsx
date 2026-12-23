@@ -44,7 +44,9 @@ export function BusyBanner({ projectId }) {
   return (
     <div className="busy-banner" role="status">
       {jobs.map((j) => {
-        const label = j.job_type === 'execution' ? (EXEC_LABELS[kinds[j.id]] || 'Working on your app') : (LABELS[j.job_type] || 'Working')
+        const label = j.status === 'queued' ? 'Waiting for another job to finish'
+          : j.job_type === 'execution' && /^Building/.test(j.message || '') ? 'Building your app'
+            : j.job_type === 'execution' ? (EXEC_LABELS[kinds[j.id]] || 'Working on your app') : (LABELS[j.job_type] || 'Working')
         const started = Date.parse(j.started_at || j.created_at)
         const seconds = Number.isFinite(started) ? Math.max(0, Math.floor((now - started) / 1000)) : 0
         return (

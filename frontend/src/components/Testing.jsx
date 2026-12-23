@@ -73,7 +73,7 @@ export function TestTab({ projectId }) {
     <>
       <div className="card">
         <h2>Check that everything works</h2>
-        <p className="muted">Runs the project's own automatic checks in a safe, separate area of this computer, so nothing can affect your files.
+        <p className="muted">Runs the project's own automatic checks in a safe, separate area, so nothing can affect your files.
           {needsInstall('test') && ' The first time, the libraries it needs are downloaded (about 1–2 minutes).'}</p>
         {hasTests ? (
           <button className="accent big" disabled={running} onClick={() => start('test')}><Icon name="play" size={13} />Run tests</button>

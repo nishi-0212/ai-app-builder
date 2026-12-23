@@ -56,7 +56,7 @@ def test_detects_python_and_node_components_with_commands(tmp_path: Path) -> Non
 
     web = find_component(comps, "web", None)
     assert web.stack == "node" and web.lockfile == "package-lock.json"
-    assert render(web.install[0].argv) == "npm ci --ignore-scripts --no-audit --no-fund"
+    assert render(web.install[0].argv) == "npm ci --include=dev --ignore-scripts --no-audit --no-fund"
     assert {c.key for c in web.commands} >= {"npm:start", "npm:test", "npm:lint", "node:server.js"}
     assert not any("bad" in c.key for c in web.commands)  # script names with shell characters are ignored
 

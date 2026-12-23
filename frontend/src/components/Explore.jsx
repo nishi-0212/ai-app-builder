@@ -31,6 +31,9 @@ export function ExploreApp({ projectId }) {
   const [args, setArgs] = useState('')
   const [command, setCommand] = useState(null)
   const [restarting, setRestarting] = useState(false)
+  const [phase, setPhase] = useState('') // the run job's latest step, e.g. "Building the app"
+  const [runJob, setRunJob] = useState(null) // the server's record of the run job (its real start time)
+  const [blocker, setBlocker] = useState(null) // another app of yours holds the app slot: { project_name, ... }
   const location = useLocation()
   const navigate = useNavigate()
   const wantRestart = useRef(Boolean(location.state?.restart)) // "Restart the app" after applying a change
@@ -40,14 +43,28 @@ export function ExploreApp({ projectId }) {
     Promise.all([
       api(`/api/projects/${projectId}/preview`).then(setInfo),
       api(`/api/projects/${projectId}/environment`).then(setEnv),
-      refreshStatus().then((s) => { if (s.preview_url && s.listening) setOpen(s.preview_url) }),
+      refreshStatus().then((s) => {
+        if (s.preview_url && s.listening) setOpen(s.preview_url)
+        // Coming back while this app is starting or being set up: follow that job again instead of calling it
+        // "something else".
+        const a = s.active
+        if (a?.kind === 'run' && a.job_id && s.preview_url) setFlow({ job: a.job_id, kind: 'run', exec: a.id, web: true })
+        else if (a?.kind === 'install' && a.job_id) setFlow({ job: a.job_id, kind: 'install', exec: a.id, next: null })
+      }),
     ]).catch(setError)
   }, [projectId])
 
   // While a web app starts or runs, follow it: open it once it answers, close the frame when it stops.
   const webRunning = flow?.web && flow.kind === 'run' && !flow.done
-  const startElapsed = useElapsed(Boolean(webRunning && !status?.listening))
+  const startElapsed = useElapsed(Boolean(webRunning && !status?.listening), runJob?.started_at || runJob?.created_at)
   const live = status?.active?.kind === 'run' && status.preview_url
+  // While something else runs for this project (e.g. tests), keep checking, so Start comes back by itself.
+  const othersActive = Boolean(status?.active) && !(flow && !flow.done) && !(status?.active?.kind === 'run' && status.preview_url)
+  useEffect(() => {
+    if (!othersActive) return undefined
+    const t = setInterval(() => refreshStatus().catch(() => {}), 3000)
+    return () => clearInterval(t)
+  }, [othersActive, projectId])
   useEffect(() => {
     if (!webRunning && !live) return undefined
     const t = setInterval(() => refreshStatus().then((s) => {
@@ -63,14 +80,31 @@ export function ExploreApp({ projectId }) {
   const cli = (comp?.commands || []).filter((c) => c.kind === 'run' && !c.server)
   const busy = flow && !flow.done
   const otherRun = status?.active && !(flow && flow.exec === status.active.id) && !live
+  const stopOtherAndStart = async () => {
+    const b = blocker
+    setBlocker(null); setError(null); setRestarting(true)
+    try {
+      await api(`/api/projects/${b.project_id}/executions/${b.execution_id}/stop`, { method: 'POST' }).catch(() => {})
+      for (let i = 0; i < 60; i++) { // wait until it has really stopped
+        const s = await api(`/api/projects/${b.project_id}/status`).catch(() => null)
+        if (!s?.active) break
+        await new Promise((r) => setTimeout(r, 750))
+      }
+      await startWeb()
+    } finally { setRestarting(false) }
+  }
 
   const run = async (body, web, to = target) => {
-    setError(null)
+    setError(null); setBlocker(null)
     try {
       const out = await api(`/api/projects/${projectId}/run`, { method: 'POST', body: { ...to, ...body } })
+      setRunJob(null); setPhase('')
       setFlow({ job: out.job_id, kind: 'run', exec: out.execution.id, web })
       if (web) refreshStatus()
-    } catch (e) { setError(e) }
+    } catch (e) {
+      if (e.details?.reason === 'app_running' && e.details.project_id !== Number(projectId)) setBlocker(e.details)
+      else setError(e)
+    }
   }
   const start = async (body, web, p = { needsInstall, target }) => {
     setError(null)
@@ -100,7 +134,8 @@ export function ExploreApp({ projectId }) {
       }
       setEnv(await api(`/api/projects/${projectId}/environment`))
       setFlow(null)
-      run(f.next.body, f.next.web)
+      if (f.next) run(f.next.body, f.next.web)
+      else refreshStatus()
       return
     }
     setFlow({ ...f, done: true })
@@ -161,7 +196,13 @@ export function ExploreApp({ projectId }) {
           {open && info.static_url && <button className="ghost" onClick={() => setOpen(null)}>Close</button>}
         </div>
       </div>
-      {restarting && !webRunning && <Note kind="info">Restarting your app with your latest changes…</Note>}
+      {restarting && !webRunning && <Note kind="info">Restarting your app…</Note>}
+      {blocker && (
+        <Note kind="info">
+          <span><strong>{blocker.project_name}</strong> is running. Stop it to start this one.</span>{' '}
+          <button className="primary small" onClick={stopOtherAndStart}>Stop {blocker.project_name} and start this one</button>
+        </Note>
+      )}
       {otherRun && !busy && !restarting && <Note kind="info">Something else is working on this project right now (see the bar at the top of the page). Stop it there, or try again when it finishes.</Note>}
       <ErrorNote error={error} />
 
@@ -170,9 +211,10 @@ export function ExploreApp({ projectId }) {
         <>
           {!open && (
             <Note kind="info">{status?.listening ? 'Your app is up. Opening it…'
-              : `Starting your app… ${clock(startElapsed)}. On the free server this can take a minute or two.`}</Note>
+              : /^Building/.test(phase) ? `Building your app before it starts… ${clock(startElapsed)}. This can take a few minutes.`
+                : `Starting your app… ${clock(startElapsed)}. On the free server this can take a minute or two.`}</Note>
           )}
-          <WatchRun jobId={flow.job} onDone={finished} />
+          <WatchRun jobId={flow.job} onDone={finished} onJob={(j) => { setPhase(j.message || ''); setRunJob(j) }} />
         </>
       )}
       {flow?.kind === 'run' && flow.web && flow.done && !open && <RunEnded projectId={projectId} executionId={flow.exec} />}
@@ -247,15 +289,18 @@ function AppFrame({ url }) {
 }
 
 // Follows a long run quietly (the frame is the progress here); tells the parent when it ends.
-function WatchRun({ jobId, onDone }) {
+function WatchRun({ jobId, onDone, onJob }) {
   const done = useRef(onDone)
   done.current = onDone
+  const seen = useRef(onJob)
+  seen.current = onJob
   useEffect(() => {
     let stop = false
     const tick = async () => {
       while (!stop) {
         try {
           const job = await api(`/api/jobs/${jobId}`)
+          seen.current?.(job)
           if (!['queued', 'running'].includes(job.status)) { done.current(job); return }
         } catch { /* try again */ }
         await new Promise((r) => setTimeout(r, 2000))
@@ -276,7 +321,8 @@ function RunEnded({ projectId, executionId, cli = false }) {
   const failed = !['cancelled', 'timeout', 'succeeded'].includes(e.status)
   // Turn the crash into a change request; the fix is shown for review before anything is applied.
   const askToFix = () => navigate(`/projects/${projectId}/change`, { state: { request:
-    `When I ${cli ? 'run' : 'start'} the app, it stops with the error below. Find the cause and fix it so the app ${cli ? 'runs' : 'starts'} `
+    (e.details?.build_failed ? 'Building the app fails with the error below (it runs "npm run build" before starting). ' : '')
+    + `When I ${cli ? 'run' : 'start'} the app, it stops with the error below. Find the cause and fix it so the app ${cli ? 'runs' : 'starts'} `
     + 'without errors. If a package is missing from the dependency file, add it there. If the same mistake appears in '
     + 'other files, fix it there too.\n\nWhat it printed (last lines):\n'
     + output.slice(-3000) } })
@@ -287,7 +333,7 @@ function RunEnded({ projectId, executionId, cli = false }) {
   if (cli) {
     return (
       <>
-        <p className="muted small">{e.status === 'succeeded' ? 'It printed:' : e.status === 'timeout' ? 'It was stopped after the time limit. It printed:' : 'It stopped with an error:'}</p>
+        <p className="muted small">{e.details?.build_failed ? 'The app could not be built. The build printed:' : e.status === 'succeeded' ? 'It printed:' : e.status === 'timeout' ? 'It was stopped after the time limit. It printed:' : 'It stopped with an error:'}</p>
         <pre className="terminal">{output || '(nothing)'}</pre>
         {fixButton}
       </>
@@ -296,7 +342,8 @@ function RunEnded({ projectId, executionId, cli = false }) {
   return (
     <Note kind={failed ? 'bad' : 'info'}>
       {e.status === 'cancelled' ? 'The app was stopped.' : e.status === 'timeout' ? 'The app was stopped after its time limit.'
-        : !failed ? 'The app finished.' : 'The app stopped with an error. This is what it printed:'}
+        : !failed ? 'The app finished.' : e.details?.build_failed ? 'The app could not be built, so it was not started. This is what the build printed:'
+          : 'The app stopped with an error. This is what it printed:'}
       {failed && output && <pre className="terminal">{output.slice(-3000)}</pre>}
       {fixButton}
     </Note>

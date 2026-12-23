@@ -109,11 +109,15 @@ def _listening(port: int) -> bool:
 
 
 class ExecutionService:
-    def __init__(self, settings: Settings, db: Database, store: JobStore, runner: JobRunner, docker: DockerManager):
+    def __init__(self, settings: Settings, db: Database, store: JobStore, runner: JobRunner, docker: DockerManager,
+                 app_runner: JobRunner | None = None):
         self.settings = settings
         self.db = db
         self.store = store
-        self.runner = runner
+        self.runner = runner  # setup, tests, checks and short runs
+        # Started web apps keep running for up to 30 minutes: they get their own slots, so they never make setup
+        # and tests wait.
+        self.app_runner = app_runner or runner
         self.docker = docker
 
     # ================================================================ environment
@@ -187,6 +191,24 @@ class ExecutionService:
         if session.scalar(select(Job.id).where(Job.project_id == project_id,
                                                Job.status.in_(("queued", "running"))).limit(1)):
             raise ConflictError("A job is already running for this project")
+
+    def _ensure_app_slot(self, session, user: User) -> None:
+        """Only so many web apps may run at once (server memory). When they are all taken, say which one at once
+        (instead of queueing this start for up to 30 minutes), so the person can stop theirs."""
+        limit = self.settings.execution_max_running_apps
+        running = [e for e in session.scalars(select(Execution).where(
+            Execution.kind == "run", Execution.status.in_(ACTIVE_EXECUTION_STATUSES))) if (e.details or {}).get("server")]
+        if len(running) < limit:
+            return
+        mine = next((e for e in running if e.user_id == user.id), None)
+        if mine is not None:
+            name = mine.project.name if mine.project is not None else "Another app"
+            raise ConflictError(f"{name} is running. Stop it to start this one.",
+                                details={"reason": "app_running", "project_id": mine.project_id, "project_name": name,
+                                         "execution_id": mine.id})
+        raise ConflictError("Someone else's app is running on this server right now, and only "
+                            f"{limit} can run at a time. Please try again in a few minutes.",
+                            details={"reason": "server_busy"})
 
     @staticmethod
     def _component(components: list[Component], path: str | None, stack: str | None) -> Component:
@@ -320,8 +342,11 @@ class ExecutionService:
                     argv += ([] if "--" in args else ["--"]) + ["--port", "{port}", "--strictPort", "--host", "{host}",
                                                                  "--base", base]
                 details.update(preview=True, preview_base=base, preview_keep_prefix=vite)
+            if wanted == "run" and cmd.server:
+                self._ensure_app_slot(session, user)
             details.update(command_key=cmd.key, argv=argv, args=args, port=port, network=bool(port),
-                           server=cmd.server)
+                           server=cmd.server, build_argv=cmd.build,
+                           node_env="production" if cmd.production else "development")
             command_text = (render(argv).replace("{port}", str(port))
                             .replace("{host}", "127.0.0.1" if backend == "host" else "0.0.0.0"))
             if details.get("preview_base"):  # the link itself is not shown in logs
@@ -337,7 +362,10 @@ class ExecutionService:
         return execution, job_id
 
     def submit(self, execution_id: int, job_id: str) -> None:
-        self.runner.submit(job_id, lambda job: self.run(execution_id, job))
+        with self.db.session() as session:
+            execution = session.get(Execution, execution_id)
+            serves = execution is not None and execution.kind == "run" and bool((execution.details or {}).get("server"))
+        (self.app_runner if serves else self.runner).submit(job_id, lambda job: self.run(execution_id, job))
 
     @staticmethod
     def get(session, project_id: int, execution_id: int) -> Execution:
@@ -350,7 +378,8 @@ class ExecutionService:
         execution = self.get(session, project_id, execution_id)
         if execution.status not in ACTIVE_EXECUTION_STATUSES:
             raise ConflictError(f"The execution is already {execution.status}")
-        live = self.runner.cancel(execution.job_id) if execution.job_id else False
+        live = bool(execution.job_id) and (self.runner.cancel(execution.job_id) or (
+            self.app_runner is not self.runner and self.app_runner.cancel(execution.job_id)))
         if not live:
             execution.status, execution.finished_at = "cancelled", utcnow()
             if execution.job_id:
@@ -556,7 +585,7 @@ class ExecutionService:
 
     def _spec(self, *, execution: Execution, project_id: int, comp_path: str, stack: str, argv: list[str],
               timeout: float, port: int | None, network: bool, step: int, paths: ExecutionPaths,
-              docker_venv: bool = False) -> ProcessSpec:
+              docker_venv: bool = False, node_env: str = "development") -> ProcessSpec:
         s = self.settings
         slug = component_slug(stack, comp_path)
         log = paths.logs / f"{execution.id}.log"
@@ -565,7 +594,7 @@ class ExecutionService:
             venv = paths.venv("host", slug)
             node, _ = host_node()
             env = host_env(paths, cwd=cwd, venv=venv if venv_python(venv, windows=IS_WINDOWS).is_file() else None,
-                           node=node, port=port)
+                           node=node, port=port, node_env=node_env)
             return ProcessSpec(argv, cwd, env, timeout, memory_mb=s.execution_memory_mb,
                                max_processes=s.execution_host_max_processes, log_path=log,
                                log_max_bytes=s.execution_log_max_bytes, output_max_chars=s.execution_output_max_chars,
@@ -577,7 +606,8 @@ class ExecutionService:
         docker_argv = self.docker.run_argv(
             name=name, image=image, work=paths.work, cache=self.docker.volume_name(project_id, "cache"),
             reports=paths.reports, workdir=workdir, argv=argv,
-            env=docker_env(venv=venv_dir if docker_venv else None, port=port), network=network, port=port,
+            env=docker_env(venv=venv_dir if docker_venv else None, port=port, node_env=node_env), network=network,
+            port=port,
             volumes=self._docker_volumes(project_id, stack, slug, workdir))
         return ProcessSpec(docker_argv, paths.base, _docker_cli_env(), timeout + 30,
                            log_path=log, log_max_bytes=s.execution_log_max_bytes,
@@ -644,12 +674,28 @@ class ExecutionService:
                 outcome = self._continue_after_install(execution_id, outcome)
             return outcome
 
+        node_env = d.get("node_env") or "development"
+        step = 0
+        if d.get("build_argv"):  # e.g. "next start" serves what "npm run build" made: build it first, every time
+            job.progress(8, "Building the app")
+            job.log(f"Building the app first: {render(d['build_argv'])} (NODE_ENV={node_env})")
+            build = self._spec(execution=execution, project_id=project.id, comp_path=d["component"], stack=d["stack"],
+                               argv=self._resolve(d["build_argv"], backend=execution.backend, paths=paths, slug=slug,
+                                                  report=report_name, port=None, docker_venv=docker_venv),
+                               timeout=self.settings.execution_install_timeout_seconds, port=None, network=True,
+                               step=step, paths=paths, docker_venv=docker_venv, node_env=node_env)
+            built = await self._in_thread(build, job)
+            if built.status != "succeeded":
+                d["build_failed"] = True
+                return self._finish(execution_id, d, built, "The app could not be built")
+            step = 1
+            job.raise_if_cancelled()
         job.progress(10, f"Running: {execution.command}")
         resolved = self._resolve(d["argv"], backend=execution.backend, paths=paths, slug=slug, report=report_name,
                                  port=d.get("port"), docker_venv=docker_venv)
         spec = self._spec(execution=execution, project_id=project.id, comp_path=d["component"], stack=d["stack"],
                           argv=resolved, timeout=d["timeout_seconds"], port=d.get("port"), network=bool(d.get("network")),
-                          step=0, paths=paths, docker_venv=docker_venv)
+                          step=step, paths=paths, docker_venv=docker_venv, node_env=node_env)
         if d.get("port"):
             job.log(f"The application gets PORT={d['port']}; while it runs, open it with the Open button"
                     if d.get("preview") else

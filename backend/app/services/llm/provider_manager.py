@@ -80,6 +80,14 @@ PROVIDER_CLASSES: dict[str, type[BaseProvider]] = {
 }
 
 
+# A pause of at least this long is saved to disk (restarts keep it).
+LONG_COOLDOWN_SECONDS = 600
+# Failures that say "this service is in trouble right now" (as opposed to a bad request for one model).
+SERVICE_TROUBLE_KINDS = {ErrorKind.RATE_LIMITED, ErrorKind.QUOTA_EXHAUSTED, ErrorKind.TIMEOUT, ErrorKind.SERVER,
+                         ErrorKind.MODEL_NOT_FOUND}
+FAILURE_WINDOW_SECONDS = 120.0
+
+
 @dataclass(frozen=True)
 class AIContext:
     """Who is asking, why, and under which routing constraints."""
@@ -132,6 +140,11 @@ class ProviderManager:
         self._cooldown_until: dict[str, float] = {}
         self._cooldown_reason: dict[str, str] = {}
         self._health_cache: dict[str, tuple[float, ProviderHealth]] = {}
+        self._recent_failures: dict[str, list[tuple[float, str | None]]] = {}  # provider -> (when, model)
+        # Long pauses (a model's daily quota is used up, ...) are saved, so a restart does not rediscover them by
+        # spending more failing requests.
+        self._cooldown_file = settings.data_dir / "ai_cooldowns.json" if settings.ai_remember_cooldowns else None
+        self._load_cooldowns()
 
     # ---- provider bookkeeping ------------------------------------------------------
     @property
@@ -178,6 +191,51 @@ class ProviderManager:
             self._cooldown_until[key] = until
             self._cooldown_reason[key] = reason
             logger.warning("%s cooling down for %.0fs: %s", key, seconds, reason)
+            if seconds >= LONG_COOLDOWN_SECONDS:
+                self._save_cooldowns()
+
+    def _load_cooldowns(self) -> None:
+        if self._cooldown_file is None or not self._cooldown_file.is_file():
+            return
+        try:
+            saved = json.loads(self._cooldown_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        now_wall, now = time.time(), self._clock()
+        for key, item in (saved if isinstance(saved, dict) else {}).items():
+            try:
+                left = float(item["until"]) - now_wall
+            except (KeyError, TypeError, ValueError):
+                continue
+            if left > 0:
+                self._cooldown_until[key] = now + left
+                self._cooldown_reason[key] = str(item.get("reason", ""))[:200]
+
+    def _save_cooldowns(self) -> None:
+        if self._cooldown_file is None:
+            return
+        now_wall, now = time.time(), self._clock()
+        data = {key: {"until": now_wall + (until - now), "reason": self._cooldown_reason.get(key, "")}
+                for key, until in self._cooldown_until.items() if until - now >= LONG_COOLDOWN_SECONDS}
+        try:
+            self._cooldown_file.parent.mkdir(parents=True, exist_ok=True)
+            self._cooldown_file.write_text(json.dumps(data), encoding="utf-8")
+        except OSError:
+            logger.warning("Could not save the AI cooldowns")
+
+    def _note_failure(self, name: str, model: str | None, error: ProviderError) -> None:
+        """Several models of one service failing one after another (quota, rate limit, overload, timeout): skip the
+        whole service for a while instead of trying its next model on every request."""
+        if error.kind not in SERVICE_TROUBLE_KINDS:
+            return
+        now = self._clock()
+        window = [(t, m) for t, m in self._recent_failures.get(name, []) if now - t < FAILURE_WINDOW_SECONDS]
+        window.append((now, model))
+        self._recent_failures[name] = window
+        if len({m for _, m in window}) >= self.settings.ai_provider_failures_before_pause:
+            self._recent_failures[name] = []
+            self._set_cooldown(name, self.settings.ai_provider_pause_seconds,
+                               f"{len(window)} models failed in a row; last: {error.message[:120]}")
 
     async def reset_provider(self, name: str) -> None:
         """Forget what is known about a provider (its address changed): models, health, cooldowns, connection."""
@@ -350,6 +408,7 @@ class ProviderManager:
         Rate limits/quotas are cooled down per model when the provider's limits
         are per model (Gemini, Groq), otherwise for the whole provider.
         """
+        self._note_failure(name, model, error)
         has_retries_left = attempt < self.settings.ai_max_retries
         kind = error.kind
         per_model = model is not None and self.providers[name].rate_limits_per_model
@@ -451,7 +510,8 @@ class ProviderManager:
             output_tokens=usage.output_tokens if usage else None,
             latency_ms=latency_ms,
             error_kind=str(error.kind) if error else None,
-            error_message=error.message if error else None,
+            error_message=(f"HTTP {error.status_code}: {error.message}" if error and error.status_code
+                           else error.message if error else None),
         )
 
     async def _resolve(self, name: str, model: str | None) -> str:

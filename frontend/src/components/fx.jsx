@@ -90,14 +90,19 @@ export function Donut({ passed, total, ok }) {
 }
 
 // ---- seconds since something started ------------------------------------------------------------------------------
-export function useElapsed(running) {
+// Seconds since `since` (a server time, so leaving the page and coming back keeps counting), or since `running`
+// became true when no start time is known.
+export function useElapsed(running, since = null) {
   const [s, setS] = useState(0)
   useEffect(() => {
     if (!running) return undefined
-    const start = Date.now()
-    const t = setInterval(() => setS(Math.floor((Date.now() - start) / 1000)), 1000)
+    const parsed = since ? Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(since) ? since : `${since}Z`) : NaN
+    const start = Number.isFinite(parsed) ? Math.min(parsed, Date.now()) : Date.now()
+    const tick = () => setS(Math.max(0, Math.floor((Date.now() - start) / 1000)))
+    tick()
+    const t = setInterval(tick, 1000)
     return () => clearInterval(t)
-  }, [running])
+  }, [running, since])
   return s
 }
 export const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`

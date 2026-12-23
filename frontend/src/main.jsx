@@ -153,7 +153,7 @@ function Shell() {
             </Routes>
           </ErrorBoundary>
         </main>
-        <footer className="foot">Free AI services first · your code changes are shown before they are applied · nothing is pushed or published without your approval</footer>
+        <footer className="foot">Free AI for most steps · your code changes are shown before they are applied · nothing is pushed or published without your approval</footer>
       </div>
     </div>
   )

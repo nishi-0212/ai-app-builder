@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.core.config import Settings
 from app.core.credentials import CredentialError, TokenCipher
@@ -26,6 +26,7 @@ from app.core.logging import redact
 from app.database.connection import Database
 from app.models._common import utcnow
 from app.models.project import Project
+from app.services.project_count import counted_projects
 from app.models.repository import Repository
 from app.models.user import User
 from app.schemas.github import CodebaseNarrative, GitHubConnectIn
@@ -71,7 +72,54 @@ class GitHubService:
         self.api = GitHubAPI(settings)
         self.git = RepositoryManager(settings.data_dir)
 
-    # ================================================================ request side (sync)
+    # ================================================================ request side
+    async def check_repository(self, body: GitHubConnectIn) -> None:
+        """Ask GitHub whether the repository exists *before* a project is created.
+
+        A wrong link is reported on the form instead of becoming a failed project. SSH links are
+        not checked here (this machine's SSH keys may reach repositories the API cannot see), and
+        when GitHub cannot be asked (rate limit, outage) the import goes ahead and git decides.
+        """
+        try:
+            ref = parse_repository_url(body.repository_url)
+            token = validate_token(body.token.get_secret_value() if body.token else None)
+        except InvalidRepositoryInput as exc:
+            raise BadRequestError(str(exc), details={"field": "repository_url"}) from exc
+        if ref.protocol == "ssh":
+            return
+        try:
+            await self.api.repository(ref, token)
+        except RepositoryAccessError as exc:
+            raise BadRequestError(str(exc), details={"field": "repository_url", "reason": "repository_not_found"}) from exc
+
+    def retry(self, session, user: User, project: Project) -> tuple[str, str | None]:
+        """Start a failed import again (same link and branch). Returns the job id and the saved token, if any."""
+        repo = project.repository
+        if project.project_type != "github" or repo is None:
+            raise BadRequestError("This project is not a connected GitHub repository")
+        if repo.cloned_at is not None:
+            raise ConflictError("This repository was already copied; use 'Analyse again' instead")
+        if project.status not in ("failed", "cancelled"):
+            raise ConflictError("The import is still running")
+        if self.store.active_job_for_project(project.id):
+            raise ConflictError("A job is already running for this project")
+        if counted_projects(session, user.id, exclude_id=project.id) >= self.settings.max_projects_per_user:
+            raise UsageLimitExceededError(
+                f"Project limit reached ({self.settings.max_projects_per_user}); delete a project first")
+        token = None
+        if repo.encrypted_token:
+            try:
+                token = self.cipher.decrypt(repo.encrypted_token)
+            except CredentialError:
+                token = None
+        folder = Path(project.path)
+        if folder.exists() and any(folder.iterdir()):
+            remove_tree_within(folder, self.settings.github_projects_dir)  # leftovers of the failed copy only
+        project.status = "cloning"
+        repo.last_error = None
+        job_id = self.store.create(user_id=user.id, job_type="github_connect", project_id=project.id, session=session)
+        return job_id, token
+
     def connect(self, session, user: User, body: GitHubConnectIn) -> tuple[Project, Repository, str, str | None]:
         try:
             ref = parse_repository_url(body.repository_url)
@@ -86,7 +134,7 @@ class GitHubService:
         if body.save_token and not token:
             raise BadRequestError("save_token was set but no token was provided")
 
-        projects = session.scalar(select(func.count(Project.id)).where(Project.user_id == user.id)) or 0
+        projects = counted_projects(session, user.id)
         if projects >= self.settings.max_projects_per_user:
             raise UsageLimitExceededError(
                 f"Project limit reached ({self.settings.max_projects_per_user}); delete a project first")

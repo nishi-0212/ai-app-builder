@@ -288,10 +288,33 @@ def test_oversized_repository_is_refused_before_cloning(env: Env) -> None:
     assert not root.exists() or not any(root.iterdir())
 
 
-def test_inaccessible_repository_explains_tokens(env: Env) -> None:
+def test_wrong_link_is_refused_on_the_form_without_creating_a_project(env: Env) -> None:
     env.api.repos["acme/shop"] = 404
-    _, job = env.connect_and_wait()
-    assert job["status"] == "failed" and "token" in job["error"].lower()
+    response = env.client.post("/api/github/connect", json={"repository_url": URL, "ai_summary": False},
+                               headers=env.headers)
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert "acme/shop was not found" in error["message"] and "token" in error["message"].lower()
+    assert error["details"]["field"] == "repository_url"
+    assert env.get("/api/projects").json() == []
+
+
+def test_failed_import_does_not_use_a_project_slot_and_can_be_tried_again(env: Env) -> None:
+    out, job = env.connect_and_wait(branch="later")
+    assert job["status"] == "failed"
+    pid = out["project"]["id"]
+    assert env.get("/api/users/usage").json()["limits"]["projects"]["used"] == 0
+    # the branch appears on GitHub; "Try again" now works
+    git(env.fixture, "branch", "later")
+    again = env.client.post(f"/api/github/{pid}/retry", headers=env.headers)
+    assert again.status_code == 202, again.text
+    job = env.wait(again.json()["job_id"])
+    assert job["status"] == "succeeded", job
+    status = env.get(f"/api/github/{pid}/status").json()
+    assert status["project"]["status"] == "ready" and status["repository"]["last_error"] is None
+    assert env.get("/api/users/usage").json()["limits"]["projects"]["used"] == 1
+    # a finished import cannot be "tried again"
+    assert env.client.post(f"/api/github/{pid}/retry", headers=env.headers).status_code == 409
 
 
 def test_api_outage_falls_back_to_git(env: Env) -> None:

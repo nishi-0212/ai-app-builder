@@ -10,6 +10,7 @@ validation errors to fix.
 from __future__ import annotations
 
 import ast
+import json
 import re
 from dataclasses import dataclass
 
@@ -151,23 +152,110 @@ async def generate_file(
     )
     attempts = 0
     note = ""
-    while True:
+    limit = max_output_tokens
+    for fresh in range(2):
+        system = ChatMessage(role="system", content=SYSTEM)
+        ask = ChatMessage(role="user", content=user + note)
         attempts += 1
-        request = CompletionRequest(
-            messages=[ChatMessage(role="system", content=SYSTEM), ChatMessage(role="user", content=user + note)],
-            temperature=0.2,
-            max_output_tokens=max_output_tokens,
-        )
-        result = await ai.complete(request, ctx)
-        if result.finish_reason in TRUNCATED_REASONS:
-            if attempts >= 2:
-                raise CodeGenerationError(
-                    f"The AI output for {target.path} was cut off twice (output limit reached); "
-                    "the file is too large for one response"
-                )
-            note = "\n\nYour previous answer was cut off. Write a more concise implementation that fits."
-            continue
-        content = strip_code_fences(result.text)
+        result = await ai.complete(CompletionRequest(messages=[system, ask], temperature=0.2, max_output_tokens=limit), ctx)
+        text = result.text
+        continued = False
+        # Cut off at the output limit: ask to go on from exactly where it stopped, and join the parts.
+        for _ in range(MAX_CONTINUATIONS):
+            if result.finish_reason not in TRUNCATED_REASONS:
+                break
+            attempts += 1
+            result = await ai.complete(CompletionRequest(messages=[
+                system, ask, ChatMessage(role="assistant", content=text),
+                ChatMessage(role="user", content=CONTINUE_NOTE)], temperature=0.2, max_output_tokens=limit), ctx)
+            text = join_continuation(text, result.text)
+            continued = True
+        content = strip_code_fences(text)
         if not content.endswith("\n"):
             content += "\n"
-        return GeneratedFile(content=content, result=result, attempts=attempts)
+        if result.finish_reason not in TRUNCATED_REASONS and (not continued or looks_complete(target.path, content)):
+            return GeneratedFile(content=content, result=result, attempts=attempts)
+        # Still unfinished: one fresh try, asking for a more compact file and allowing a longer answer.
+        note = ("\n\nYour previous answer for this file was too long and got cut off. Write a more compact but "
+                "complete implementation: no long comments, no repeated code, no sample data beyond a few items.")
+        limit = min(max_output_tokens * 2, 32_768)
+    raise CodeGenerationError(
+        f"The AI could not finish {target.path}: its answer was cut off even after continuing it; "
+        "the file is too large for one response. Try again, or ask for a smaller first version."
+    )
+
+
+# How many times a cut-off answer is continued before starting over.
+MAX_CONTINUATIONS = 3
+CONTINUE_NOTE = ("Your answer was cut off because it reached the output limit. Continue EXACTLY where it stopped, "
+                 "from the very next character. Output only the remaining part of the file: do not repeat anything "
+                 "already written, do not start over, no explanations, no code fences.")
+
+
+def join_continuation(before: str, more: str) -> str:
+    """Join a cut-off answer and its continuation: drop a fence the model put around the rest, and any text it
+    repeated from the end of the first part."""
+    rest = more
+    fence = re.match(r"^\s*```[^\n`]*\n", rest)
+    if fence:
+        rest = rest[fence.end():]
+        if rest.rstrip().endswith("```") and not before.lstrip().startswith("```"):
+            rest = rest.rstrip()[:-3]  # (a fence around the whole answer is removed later, as for any answer)
+    longest = min(len(before), len(rest), 600)
+    for size in range(longest, 15, -1):  # the model often repeats the last line(s) it wrote
+        if before.endswith(rest[:size]):
+            return before + rest[size:]
+    partial = before[before.rfind("\n") + 1:]  # cut off mid-line, and the line is written again in full
+    if len(partial.strip()) >= 2 and rest.startswith(partial):
+        return before[:len(before) - len(partial)] + rest
+    return before + rest
+
+
+def looks_complete(path: str, content: str) -> bool:
+    """A cheap check that a file is whole before it is saved (the full validation runs later)."""
+    lower = path.lower()
+    text = content.strip()
+    if not text:
+        return True
+    try:
+        if lower.endswith(".py"):
+            ast.parse(content)
+            return True
+        if lower.endswith(".json"):
+            json.loads(content)
+            return True
+    except (SyntaxError, ValueError):
+        return False
+    if lower.endswith((".html", ".htm")):
+        low = text.lower()
+        return "<html" not in low or "</html>" in low
+    if lower.endswith((".js", ".mjs", ".cjs", ".ts", ".css", ".scss")):  # JSX text may hold a lone apostrophe
+        return _open_brackets(text) <= 0
+    return True
+
+
+def _open_brackets(code: str) -> int:
+    """Unclosed { ( [ in code, ignoring strings and comments (more closes than opens counts as complete)."""
+    depth = 0
+    i, n = 0, len(code)
+    while i < n:
+        c = code[i]
+        if c in "\"'`":
+            i += 1
+            while i < n and code[i] != c:
+                i += 2 if code[i] == "\\" else 1
+        elif code.startswith("//", i):
+            i = code.find("\n", i)
+            if i < 0:
+                break
+        elif code.startswith("/*", i):
+            end = code.find("*/", i + 2)
+            if end < 0:
+                return depth + 1  # an unclosed comment: cut off
+            i = end + 1
+        elif c in "{([":
+            depth += 1
+        elif c in "})]":
+            depth -= 1
+        i += 1
+    return depth

@@ -28,6 +28,19 @@ export function ChangeTab({ projectId, onChanged }) {
   const [work, setWork] = useState(null) // { job, mod }
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)
+  // Coming back to this tab: pick up a change the AI is still preparing, or one waiting for review.
+  useEffect(() => {
+    let live = true
+    api(`/api/projects/${projectId}/changes`).then((list) => {
+      if (!live) return
+      const open = list.find((m) => (m.approval_status === 'drafting' && m.job_id) || m.approval_status === 'pending')
+      if (!open) return
+      setWork((w) => w || { job: open.approval_status === 'drafting' ? open.job_id : null, mod: open.id })
+      if (open.approval_status === 'pending') setReady(true)
+      setRequest((r) => r || open.prompt.slice(0, 7900))
+    }).catch(() => {})
+    return () => { live = false }
+  }, [projectId])
   const submit = async (e) => {
     e.preventDefault()
     setError(null); setReady(false)
@@ -51,7 +64,7 @@ export function ChangeTab({ projectId, onChanged }) {
         <ErrorNote error={error} />
         <div className="row end"><button className="primary" disabled={busy || request.trim().length < 15}>Suggest the change →</button></div>
       </form>
-      {work && <Progress key={work.job} jobId={work.job} kind="change" title="The AI is preparing your change" onDone={() => setReady(true)} />}
+      {work?.job && <Progress key={work.job} jobId={work.job} kind="change" title="The AI is preparing your change" onDone={() => setReady(true)} />}
       {work && ready && <Review projectId={projectId} modId={work.mod} onChanged={onChanged} />}
     </>
   )

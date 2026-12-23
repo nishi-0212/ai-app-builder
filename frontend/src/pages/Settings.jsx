@@ -10,7 +10,7 @@ const ABOUT = {
   gemini: 'Google’s AI. Strong at writing code; the free tier has a daily limit.',
   groq: 'Very fast answers from open models, on a free plan.',
   nvidia: 'NVIDIA’s model catalog (Nemotron, Qwen, Kimi and others). Free for development, with a limit on requests per minute.',
-  together: 'Open models (DeepSeek and others). Paid DeepSeek writes and changes code first, unless the server settings say otherwise. Paid models are marked “paid”.',
+  together: 'Open models (DeepSeek and others). When it is set up, paid DeepSeek writes the code first (it gives the best results); its free models help with the rest. Paid models are marked “paid”.',
   openrouter: 'Access to several free models through one service.',
   ollama: 'Ollama on your computer. Install it from ollama.com, then download a model, e.g. “ollama pull llama3.1”.',
   localai: 'LM Studio, llama.cpp, Jan or another AI app on your computer that offers an OpenAI-style server.',
@@ -114,11 +114,11 @@ function AISettings() {
         </div>
 
         <h3>{onDevice ? 'Which AI on your computer?' : 'Which online service?'}</h3>
-        <p className="muted small">{onDevice ? 'Automatic uses whichever is running.' : 'Free services and free models are tried first. If Together is connected, its paid DeepSeek model is tried first for writing and changing code, unless the server settings say otherwise. Paid models are marked “paid”.'}</p>
+        <p className="muted small">{onDevice ? 'Automatic uses whichever is running.' : 'Free services do most of the work. When paid DeepSeek (on Together) is set up, it writes the code first because it gives the best results; for everything else it is used only after every free one has failed. Paid models are marked “paid”.'}</p>
         <div className="choices" role="radiogroup" aria-label="AI service">
           <button role="radio" aria-checked={!choice.provider} className={`choice ${!choice.provider ? 'on' : ''}`} onClick={() => pick(null)}>
             <strong>Automatic <span className="chip run">Recommended</span></strong>
-            <span className="muted small">{onDevice ? 'Uses the AI on your computer that is running.' : 'Uses the best available free service and moves to the next one when one is busy or out of free requests.'}</span>
+            <span className="muted small">{onDevice ? 'Uses the AI on your computer that is running.' : 'Uses the best available service and moves to the next one when one is busy or out of free requests.'}</span>
           </button>
           {shown.map((p) => {
             const [label, cls] = p.name === 'browser'

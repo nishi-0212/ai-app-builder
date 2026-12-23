@@ -88,7 +88,7 @@ export default function Landing() {
       <section className="l-hero">
         <DotField className="hero-field" spacing={26} />
         <div className="l-hero-copy">
-          <span className="eyebrow"><span className="eyebrow-dot" />Runs on your computer · works with free AI</span>
+          <span className="eyebrow"><span className="eyebrow-dot" />Free AI first · you approve every change</span>
           <h1 className="l-title">Describe it.<br /><em>Get working,</em><br />tested software.</h1>
           <p className="l-lead">Tell the builder what you need in plain words. It designs the app, writes the code and the tests, and checks that everything works. Then keep improving it, one reviewed change at a time.</p>
           <div className="row">
@@ -96,8 +96,8 @@ export default function Landing() {
             <a className="button big ghost-link" href="#how">See how it works</a>
           </div>
           <ul className="l-assure">
-            <li><Icon name="check" size={13} />No account needed on this computer</li>
-            <li><Icon name="check" size={13} />Works with free AI services</li>
+            <li><Icon name="check" size={13} />Free to use: sign up with an email</li>
+            <li><Icon name="check" size={13} />Free AI for most steps; a low-cost paid model may write the code</li>
             <li><Icon name="check" size={13} />Nothing is published</li>
           </ul>
         </div>
@@ -105,9 +105,9 @@ export default function Landing() {
       </section>
 
       <section className="l-facts reveal-up">
-        <div><strong>About a minute</strong><span>from an idea to tested code</span></div>
+        <div><strong>A few minutes</strong><span>usually, from an idea to tested code</span></div>
         <div><strong>Every change</strong><span>shown to you before it lands</span></div>
-        <div><strong>Free to start</strong><span>free AI services, or AI on this computer</span></div>
+        <div><strong>Free to use</strong><span>free AI services, or AI on your own computer</span></div>
       </section>
 
       <section id="how" className="l-section">
@@ -159,11 +159,11 @@ export default function Landing() {
         <div>
           <span className="l-kicker light">Privacy and safety</span>
           <h2 className="l-h2">Your code stays <em>yours.</em></h2>
-          <p>The builder runs on this computer. It never publishes anything and never pushes to GitHub. Paid AI is used only if you connect a service that charges, such as Together.</p>
+          <p>It never publishes anything and never pushes to GitHub. Free AI services do most of the work; when a paid model (DeepSeek) is set up, it writes the code because it gives better results.</p>
         </div>
         <ul>
           <li><Icon name="lock" size={16} /><span><strong>Private projects stay private.</strong> Their code only goes to an online AI if you allow it.</span></li>
-          <li><Icon name="shield" size={16} /><span><strong>On-device AI when you want it.</strong> Keep every request on this machine.</span></li>
+          <li><Icon name="shield" size={16} /><span><strong>On-device AI when you want it.</strong> Keep every request on your own computer.</span></li>
           <li><Icon name="play" size={16} /><span><strong>Checks run apart from your files.</strong> Project code runs on a separate copy, in an isolated container when Docker is available, and asks first otherwise.</span></li>
           <li><Icon name="history" size={16} /><span><strong>Nothing is final.</strong> Every change is reviewed first and can be undone.</span></li>
         </ul>
@@ -172,13 +172,13 @@ export default function Landing() {
       <section className="l-cta reveal-up">
         <Mark size={44} />
         <h2 className="l-h2">Ready when <em>you are.</em></h2>
-        <p>Describe your first app. It takes about a minute.</p>
+        <p>Describe your first app. It usually takes a few minutes.</p>
         <Link className="button accent big" to="/app">Open the app <Icon name="arrow" size={15} /></Link>
       </section>
 
       <footer className="l-foot">
         <span className="brand"><Mark size={20} /><span>AI App Builder</span></span>
-        <span>Runs on this computer · works with free AI services · nothing is ever pushed or published</span>
+        <span>Free AI first · nothing is ever pushed or published</span>
       </footer>
     </div>
   )

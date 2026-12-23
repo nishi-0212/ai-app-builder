@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
-import { ErrorNote } from '../components/ui.jsx'
+import { ErrorNote, Note } from '../components/ui.jsx'
 import { Icon } from '../components/icons.jsx'
 
 const EXAMPLES = [
@@ -19,7 +19,14 @@ export function BuildBox({ big = false }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const navigate = useNavigate()
-  const ready = idea.trim().length >= 15
+  const [limits, setLimits] = useState(null) // builds left today, project slots left
+  useEffect(() => { api('/api/users/usage').then((u) => setLimits(u.limits)).catch(() => {}) }, [])
+  const length = idea.trim().length
+  const ready = length >= 15
+  const builds = limits?.generations_today
+  const projects = limits?.projects
+  const blocked = builds && builds.remaining <= 0 ? `You've used today's ${builds.limit} builds. You can build again after ${nextReset()}.`
+    : projects && projects.remaining <= 0 ? `You have ${projects.limit} projects, the most allowed. Delete one to build a new app.` : null
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true); setError(null)
@@ -28,7 +35,10 @@ export function BuildBox({ big = false }) {
       if (name.trim()) body.name = name.trim()
       const out = await api('/api/projects/generate', { method: 'POST', body })
       navigate(`/projects/${out.project.id}`, { state: { jobId: out.job_id, kind: 'build' } })
-    } catch (err) { setError(err); setBusy(false) }
+    } catch (err) {
+      setError(err); setBusy(false)
+      api('/api/users/usage').then((u) => setLimits(u.limits)).catch(() => {})
+    }
   }
   return (
     <form onSubmit={submit} className={big ? 'build-box big' : 'build-box'}>
@@ -37,8 +47,9 @@ export function BuildBox({ big = false }) {
         <textarea id="idea" value={idea} onChange={(e) => setIdea(e.target.value)} required minLength={15} maxLength={4000}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ready) submit(e) }}
           placeholder="Describe the app in your own words. For example: a to-do list where I can add tasks and mark them done…" />
-        <span className={`char-count ${ready ? 'ok' : ''}`} aria-hidden="true">{ready ? 'Ready' : `${idea.trim().length}/15`}</span>
+        <span className={`char-count ${ready ? 'ok' : ''}`} aria-hidden="true">{ready ? 'Ready' : `${length}/15`}</span>
       </div>
+      {!ready && <p className="muted small hint-line">Write at least 15 characters{length ? ` (${15 - length} more)` : ''} so the AI knows what to build.</p>}
       <div className="examples">
         <span className="muted small">Try</span>
         {EXAMPLES.map(([icon, label, text]) => (
@@ -54,20 +65,30 @@ export function BuildBox({ big = false }) {
           <label className="check"><input type="checkbox" checked={ask} onChange={(e) => setAsk(e.target.checked)} />
             <span>Ask me questions first if something important is unclear</span></label>
           <label className="check"><input type="checkbox" checked={privateAI} onChange={(e) => setPrivateAI(e.target.checked)} />
-            <span>Private: use on-device AI only (slower; needs Ollama on this computer)</span></label>
+            <span>Private: use on-device AI only (slower; needs Ollama or a similar AI app on your computer)</span></label>
         </div>
       )}
-      <ErrorNote error={error} />
+      {blocked && <Note kind="info">{blocked} What you typed is kept.</Note>}
+      {!blocked && <ErrorNote error={error} />}
       <div className="row between form-foot">
         <button type="button" className="link" onClick={() => setMore(!more)} aria-expanded={more}>
           <Icon name="chevron" size={14} className={`chev ${more ? 'open' : ''}`} />{more ? 'Fewer options' : 'More options'}</button>
         <div className="row">
+          {builds && !blocked && <span className="muted small">{builds.remaining} of {builds.limit} builds left today</span>}
           <span className="muted small hide-mobile"><kbd>Ctrl</kbd><kbd>↵</kbd></span>
-          <button className="accent big" disabled={busy || !ready}>{busy ? <><span className="spinner dark" /> Starting…</> : 'Build my app →'}</button>
+          <button className="accent big" disabled={busy || !ready || Boolean(blocked)} title={blocked || (!ready ? 'Write at least 15 characters' : undefined)}>{busy ? <><span className="spinner dark" /> Starting…</> : 'Build my app →'}</button>
         </div>
       </div>
     </form>
   )
+}
+
+// Daily limits restart at midnight UTC: show when that is on this person's clock.
+function nextReset() {
+  const now = new Date()
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+  const sameDay = reset.toDateString() === now.toDateString()
+  return reset.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + (sameDay ? ' today' : ' tomorrow')
 }
 
 export default function Build() {
@@ -75,7 +96,7 @@ export default function Build() {
     <div className="narrow">
       <span className="eyebrow"><span className="eyebrow-dot" />New app</span>
       <h1>Build a new app</h1>
-      <p className="lead">Describe what you need. The AI plans it, writes the code and tests, and checks the result. It usually takes about a minute.</p>
+      <p className="lead">Describe what you need. The AI plans it, writes the code and tests, and checks the result. It usually takes a few minutes.</p>
       <div className="composer"><BuildBox big /></div>
       <div className="how">
         <div style={{ '--i': 0 }}><span>1</span><strong>Describe</strong><p className="muted small">Say what the app should do, in plain words.</p></div>

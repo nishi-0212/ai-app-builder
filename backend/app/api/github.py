@@ -52,12 +52,27 @@ def repository_out(repo: Repository) -> RepositoryOut:
 async def connect(body: GitHubConnectIn, user: CurrentUser, request: Request) -> GitHubConnectOut:
     """Validate, clone and analyse a GitHub repository (background job). The remote is never modified."""
     service = request.app.state.github
+    await service.check_repository(body)  # a wrong link fails here, on the form, not as a failed project
     with request.app.state.db.session() as session:
         user = session.merge(user)
         project, _repo, job_id, token = service.connect(session, user, body)
         out = GitHubConnectOut(project=ProjectOut.model_validate(project), job_id=job_id,
                                events_url=f"/api/jobs/{job_id}/events")
     service.submit_connect(out.project.id, job_id, token, ai_summary=body.ai_summary)
+    return out
+
+
+@router.post("/{project_id}/retry", response_model=GitHubConnectOut, status_code=status.HTTP_202_ACCEPTED)
+async def retry(project_id: int, user: CurrentUser, request: Request) -> GitHubConnectOut:
+    """Run a failed import again with the same link and branch."""
+    service = request.app.state.github
+    with request.app.state.db.session() as session:
+        user = session.merge(user)
+        project = get_owned_project(session, user, project_id)
+        job_id, token = service.retry(session, user, project)
+        out = GitHubConnectOut(project=ProjectOut.model_validate(project), job_id=job_id,
+                               events_url=f"/api/jobs/{job_id}/events")
+    service.submit_connect(project_id, job_id, token, ai_summary=True)
     return out
 
 
