@@ -41,6 +41,7 @@ from app.core.logging import redact
 from app.database.connection import Database
 from app.models._common import utcnow
 from app.models.conversation import Conversation
+from app.models.execution import Execution
 from app.models.jobs import Job
 from app.models.modification import ACTIVE_MODIFICATION_STATUSES, Modification
 from app.models.project import Project
@@ -162,8 +163,12 @@ class ModificationService:
 
     @staticmethod
     def _ensure_idle(session, project_id: int) -> None:
-        if session.scalar(select(Job.id).where(Job.project_id == project_id,
-                                               Job.status.in_(("queued", "running"))).limit(1)):
+        # A running app does not count: it runs from its own copy of the files, so changing the project is safe
+        # (restarting the app shows the change).
+        running_apps = select(Execution.job_id).where(Execution.project_id == project_id, Execution.kind == "run",
+                                                      Execution.job_id.is_not(None))
+        if session.scalar(select(Job.id).where(Job.project_id == project_id, Job.status.in_(("queued", "running")),
+                                               Job.id.not_in(running_apps)).limit(1)):
             raise ConflictError("A job is already running for this project")
 
     def recover_interrupted(self) -> int:

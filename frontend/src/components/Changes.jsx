@@ -74,14 +74,16 @@ export function Review({ projectId, modId, onChanged, compact = false }) {
     setBusy(true); setError(null); setNote(null)
     try {
       const body = { modification_id: modId }
-      if (action === 'apply') Object.assign(body, confirmed, { run_tests: true })
+      if (action === 'apply') Object.assign(body, confirmed, { run_tests: true, allow_host_execution: true })
       const out = await api(`/api/projects/${projectId}/changes/${action}`, { method: 'POST', body })
       if (action === 'apply') {
         if (out.tests?.job_id) {
           const installFirst = /^Started: install /.test(out.tests.note || '')
           setCheck({ job: out.tests.job_id, exec: out.tests.execution_id, kind: installFirst ? 'install' : 'test' }); setCheckDone(false)
         }
-        else setNote('Open "Test it" to check the change with the project\'s tests.')
+        else if (/already running/i.test(out.tests?.error || '')) {
+          setNote('Your app is still running the version from before this change. Stop it and start it again on Overview to see the change, then check it in "Test it".')
+        } else setNote('Open "Test it" to check the change with the project\'s tests.')
       }
       await load()
       onChanged?.()

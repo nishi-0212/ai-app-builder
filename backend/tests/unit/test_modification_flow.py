@@ -502,3 +502,21 @@ def test_first_checkpoint_retries_a_transient_git_write_error(env: Env, tmp_path
     finally:
         del workspace.run, workspace.WRITE_RETRY_DELAYS
     assert len(failures) == 1 and git(root, "log", "-1", "--format=%s") == "Initial state (before AI modifications)"
+
+
+def test_a_change_can_be_asked_for_while_the_app_runs_but_not_during_other_work(env: Env) -> None:
+    from app.models.execution import Execution
+    from app.models.jobs import Job
+
+    with env.app.state.db.session() as session:
+        uid = session.get(Project, env.pid).user_id
+        session.add(Job(id="running-app", user_id=uid, project_id=env.pid, job_type="execution", status="running"))
+        session.add(Execution(project_id=env.pid, user_id=uid, job_id="running-app", kind="run", command="uvicorn main:app",
+                              status="running"))
+    mod, job = env.propose()  # the running app does not block a change
+    assert job["status"] == "succeeded", job
+    with env.app.state.db.session() as session:
+        session.add(Job(id="tests-running", user_id=uid, project_id=env.pid, job_type="execution", status="running"))
+        session.add(Execution(project_id=env.pid, user_id=uid, job_id="tests-running", kind="test", command="pytest",
+                              status="running"))
+    assert "already running" in env.modify(expect=409)["error"]["message"]

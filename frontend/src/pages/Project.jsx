@@ -6,6 +6,7 @@ import { ChangeTab, HistoryTab } from '../components/Changes.jsx'
 import { TestTab } from '../components/Testing.jsx'
 import { ExploreApp } from '../components/Explore.jsx'
 import { BusyBanner } from '../components/Busy.jsx'
+import { ReadmeCard } from '../components/Markdown.jsx'
 import { Modal, useToast } from '../components/feedback.jsx'
 import { Cover } from '../components/fx.jsx'
 import { Icon } from '../components/icons.jsx'
@@ -165,7 +166,7 @@ function Overview({ project, onJob }) {
   const explore = !isGit && project.status === 'ready' && <ExploreApp projectId={project.id} />
   if (error) return <>{explore}<ErrorNote error={error} /></>
   if (!info) return <Spinner label="Loading…" />
-  return isGit ? <RepoOverview summary={info} projectId={project.id} />
+  return isGit ? <><RepoOverview summary={info} projectId={project.id} /><ReadmeCard projectId={project.id} refreshKey={project.updated_at} title="Its README" /></>
     : <>{explore}<AppOverview project={project} gen={info} onJob={onJob} /></>
 }
 
@@ -207,6 +208,7 @@ function AppOverview({ project, gen, onJob }) {
           )}
         </div>
       </div>
+      {project.status === 'ready' && <ReadmeCard projectId={project.id} refreshKey={project.updated_at} />}
       <p className="muted small">Your request: “{gen.prompt}”</p>
     </>
   )

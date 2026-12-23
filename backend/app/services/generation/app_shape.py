@@ -27,4 +27,11 @@ The shape (keep to it exactly):
   fastapi.testclient.TestClient, which needs httpx in requirements.txt.
 - Tests (tests/test_main.py) call the API through TestClient and check that GET / returns the page; they use
   a temporary database (e.g. an environment variable for the database path, set in the test) so they never
-  touch the real data."""
+  touch the real data.
+- README.md is shown to the user on the app's overview page, so write it for a person using the app, not a
+  developer. Start with one sentence on what the app is for, then "## How to use it": short numbered steps
+  naming the actual buttons, fields and pages (e.g. "Type a task in **What needs to be done?** and press
+  **Add Task**"), covering every feature. Then "## Good to know" (where data is kept, limits). Only then
+  "## Run it yourself" with the install and start commands and "## Tests" with the test command.
+  In the file plan README.md is written LAST: it depends_on static/index.html, static/app.js and main.py and
+  has the highest generation_order, so it describes the finished pages."""

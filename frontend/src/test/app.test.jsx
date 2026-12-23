@@ -145,7 +145,7 @@ describe('change review', () => {
     await userEvent.click(apply)
     expect(await screen.findByRole('button', { name: 'Undo this change' })).toBeInTheDocument()
     const sent = calls.find((c) => c.path === '/api/projects/1/changes/apply').body
-    expect(sent).toEqual({ modification_id: 5, approve_deletions: true, run_tests: true })
+    expect(sent).toEqual({ modification_id: 5, approve_deletions: true, run_tests: true, allow_host_execution: true })
     expect(await screen.findByText(/Change applied/)).toBeInTheDocument() // toast
   })
 })
@@ -255,5 +255,39 @@ describe('fixing a crash', () => {
     </MemoryRouter></ToastProvider>)
     expect(screen.getByRole('textbox')).toHaveValue(request)
     expect(screen.getByRole('button', { name: 'Suggest the change →' })).toBeEnabled()
+  })
+})
+
+describe('readme on overview', () => {
+  it('shows the README as formatted text, never running HTML from it', async () => {
+    const { ReadmeCard } = await import('../components/Markdown.jsx')
+    fakeApi({
+      'GET /api/projects/7/files/content': (_b, url) => (url.includes('README.md')
+        ? { path: 'README.md', size: 1, language: 'markdown',
+            content: '# Todo\n\nKeep track of tasks.\n\n## How to use it\n\n1. Type a task in **What needs to be done?**\n2. Press `Add Task`\n\n<img src=x onerror="window.hacked=1">\n\n[docs](javascript:alert(1))' }
+        : { status: 404, body: {} }),
+    })
+    render(<ReadmeCard projectId={7} />)
+    expect(await screen.findByRole('heading', { name: 'How to use it' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Guide' })).toBeTruthy()
+    expect(screen.getByText('What needs to be done?').tagName).toBe('STRONG')
+    expect(screen.getByText('Add Task').tagName).toBe('CODE')
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(document.querySelector('.readme img')).toBeNull()
+    expect(screen.getByText(/<img src=x/)).toBeTruthy()
+    expect(document.querySelector('.readme a')).toBeNull() // javascript: links are shown as text
+    expect(window.hacked).toBeUndefined()
+  })
+})
+
+describe('readme code under steps', () => {
+  it('keeps code blocks inside numbered steps and the numbering going', async () => {
+    const { Markdown } = await import('../components/Markdown.jsx')
+    const { container } = render(<Markdown text={'1. Create it:\n   ```bash\n   python -m venv .venv\n   ```\n2. Install:\n\n   ```\n   pip install -r requirements.txt\n   ```\n3. Start it'} />)
+    const items = container.querySelectorAll('ol > li')
+    expect(items).toHaveLength(3)
+    expect(items[0].querySelector('pre').textContent).toBe('python -m venv .venv')
+    expect(items[1].querySelector('pre').textContent).toBe('pip install -r requirements.txt')
+    expect(items[0].textContent).not.toContain('```')
   })
 })

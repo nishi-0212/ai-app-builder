@@ -914,3 +914,24 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 @keyframes busy-pulse { 50% { opacity: .35 } }
 @media (prefers-reduced-motion: reduce) { .busy-dot { animation: none } }
 .terminal.small-log { max-height: 140px; overflow: auto; font-size: 12px; margin: 8px 0 0; }
+
+/* README on Overview */
+.card.readme { margin-top: 18px; }
+.markdown { color: var(--text-2); line-height: 1.65; max-width: 820px; overflow-wrap: anywhere; }
+.markdown h2, .markdown h3, .markdown h4 { color: var(--text); margin: 22px 0 8px; }
+.markdown h2 { font-size: 1.15rem; } .markdown h3 { font-size: 1.02rem; } .markdown h4 { font-size: .95rem; }
+.markdown > :first-child { margin-top: 6px; }
+.markdown p { margin: 0 0 12px; }
+.markdown ul, .markdown ol { margin: 0 0 14px; padding-left: 22px; }
+.markdown li { margin: 4px 0; }
+.markdown code { background: var(--surface-3); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: .88em; }
+.markdown pre.md-code, pre.md-code.plain { background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 12px 14px;
+  overflow: auto; margin: 0 0 14px; font-size: 13px; white-space: pre; }
+pre.md-code.plain { white-space: pre-wrap; }
+.markdown pre.md-code code { background: none; border: 0; padding: 0; }
+.markdown blockquote { margin: 0 0 14px; padding: 6px 14px; border-left: 3px solid var(--line-3); color: var(--muted); }
+.markdown hr { border: 0; border-top: 1px solid var(--line-2); margin: 18px 0; }
+.markdown a { color: var(--accent, #F27652); }
+.markdown .md-table { overflow-x: auto; margin: 0 0 14px; }
+.markdown table { border-collapse: collapse; font-size: .92em; }
+.markdown th, .markdown td { border: 1px solid var(--line-2); padding: 6px 10px; text-align: left; }
