@@ -148,7 +148,7 @@ export default function Landing() {
                 </div>
               )}
               {i === 0 && (
-                <div className="mini-chips" aria-hidden="true"><span>to-do list</span><span>book API</span><span>expense totals</span><span>quiz game</span></div>
+                <div className="mini-chips" aria-hidden="true"><span>to-do list</span><span>book library</span><span>expense tracker</span><span>quiz game</span></div>
               )}
             </article>
           ))}

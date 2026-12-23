@@ -150,6 +150,7 @@ _FORGOTTEN_PY = (
     (r"postgresql\+asyncpg", "asyncpg", ("asyncpg",)),
     (r"\bEmailStr\b", "email-validator", ("email-validator", "pydantic")),  # pydantic only via the [email] extra
     (r"\b(?:Form|File|UploadFile|OAuth2PasswordRequestForm)\b", "python-multipart", ("python-multipart",)),
+    (r"\b(?:fastapi|starlette)\.testclient\b", "httpx", ("httpx",)),  # TestClient needs httpx
     (r"^\s*(?:import|from)\s+jwt\b", "PyJWT", ("pyjwt",)),
     (r"^\s*(?:import|from)\s+jose\b", "python-jose[cryptography]", ("python-jose",)),
     (r"^\s*(?:import|from)\s+dotenv\b", "python-dotenv", ("python-dotenv",)),
@@ -175,6 +176,8 @@ def forgotten_python_packages(base: Path, py_files: list[str], declared: set[str
             continue
         if package == "python-multipart" and "fastapi" not in declared and "fastapi[" not in raw:
             continue  # Form/File only need it in FastAPI apps
+        if package == "httpx" and "fastapi[standard" in raw:
+            continue  # the standard extra brings httpx
         if re.search(pattern, code, re.MULTILINE) and package not in found:
             found.append(package)
     return found

@@ -217,3 +217,16 @@ def test_fastapi_test_client_needs_its_http_package(tmp_path: Path) -> None:
     for extra in ("httpx2\n", "httpx\n"):
         fixed = {**files, "requirements.txt": GOOD_PY["requirements.txt"] + extra}
         assert messages(validate_project(make(tmp_path / extra.strip(), fixed))) == []
+
+
+def test_a_page_in_static_may_refer_to_static_paths_served_by_the_backend(tmp_path: Path) -> None:
+    files = {
+        "main.py": "x = 1\n",
+        "static/index.html": "<!doctype html><html><head><link rel='stylesheet' href='/static/style.css'></head>"
+                             "<body><script src='/static/app.js'></script><script src='/static/gone.js'></script></body></html>",
+        "static/style.css": "body { color: red; }\n",
+        "static/app.js": "console.log('hi')\n",
+    }
+    errs = messages(validate_project(make(tmp_path, files)))
+    assert not any("style.css" in e or "app.js" in e for e in errs)
+    assert any("'/static/gone.js' does not exist" in e for e in errs)

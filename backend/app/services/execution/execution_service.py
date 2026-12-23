@@ -97,9 +97,13 @@ def _port_free(port: int) -> bool:
 
 
 def _listening(port: int) -> bool:
+    """True once the app answers a web request. Accepting the connection is not enough: Docker's port forwarding
+    accepts it before the app inside the container listens, and then drops it."""
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-            return True
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5) as conn:
+            conn.settimeout(1.5)
+            conn.sendall(b"HEAD / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            return bool(conn.recv(1))
     except OSError:
         return False
 

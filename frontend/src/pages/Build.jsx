@@ -5,9 +5,9 @@ import { ErrorNote } from '../components/ui.jsx'
 import { Icon } from '../components/icons.jsx'
 
 const EXAMPLES = [
-  ['check', 'To-do list', 'A to-do list app for the command line where I can add, list, complete and delete tasks, saved to a file, with tests'],
-  ['layers', 'Book library API', 'A small web API for a book library: add books, list them and search by author, with tests'],
-  ['chart', 'Expense totals', 'A Python tool that reads a CSV of expenses and prints the total per category, highest first, with tests'],
+  ['check', 'To-do list', 'A to-do list web app where I can add, complete, edit and delete tasks, filter by done and not done, and my tasks are saved, with tests'],
+  ['layers', 'Book library', 'A book library web app: add books with title, author and year, list them and search by author, with tests'],
+  ['chart', 'Expense tracker', 'An expense tracker web app: add expenses with amount, category and date, and see the total per category, highest first, with tests'],
 ]
 
 export function BuildBox({ big = false }) {

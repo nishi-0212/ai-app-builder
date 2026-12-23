@@ -46,3 +46,39 @@ def test_templates_get_jinja2(tmp_path):
     _write(tmp_path, {"requirements.txt": "fastapi\n",
                       "main.py": "from fastapi.templating import Jinja2Templates\nt = Jinja2Templates('templates')\n"})
     assert detect_components(tmp_path)[0].forgotten == ["jinja2"]
+
+
+def test_test_client_gets_httpx_unless_the_standard_extra_brings_it(tmp_path):
+    _write(tmp_path, {"requirements.txt": "fastapi\nuvicorn\npytest\n", "main.py": "from fastapi import FastAPI\napp = FastAPI()\n",
+                      "tests/test_main.py": "from fastapi.testclient import TestClient\n"})
+    assert detect_components(tmp_path)[0].forgotten == ["httpx"]
+    (tmp_path / "requirements.txt").write_text("fastapi[standard]\npytest\n")
+    assert detect_components(tmp_path)[0].forgotten == []
+
+
+def test_every_new_app_is_planned_as_a_web_app_with_pages():
+    from app.services.generation import architecture_generator, code_generator, file_planner, requirement_extractor
+
+    for system in (architecture_generator.SYSTEM, file_planner.SYSTEM, code_generator.SYSTEM):
+        assert "backend AND a frontend" in system and "static/index.html" in system
+    assert "CLI" not in architecture_generator.SYSTEM
+    assert "web application" in requirement_extractor.SYSTEM
+
+
+def test_an_app_counts_as_started_only_once_it_answers():
+    import socket
+    import threading
+
+    from app.services.execution.execution_service import _listening
+
+    silent = socket.socket(); silent.bind(("127.0.0.1", 0)); silent.listen()  # accepts, never answers (like Docker early on)
+    assert _listening(silent.getsockname()[1]) is False
+
+    web = socket.socket(); web.bind(("127.0.0.1", 0)); web.listen()
+
+    def answer():
+        conn, _ = web.accept(); conn.recv(100); conn.sendall(b"HTTP/1.0 200 OK\r\n\r\n"); conn.close()
+
+    threading.Thread(target=answer, daemon=True).start()
+    assert _listening(web.getsockname()[1]) is True
+    silent.close(); web.close()

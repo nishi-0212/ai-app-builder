@@ -20,6 +20,9 @@ Rules:
 - Ambiguities: list genuinely unclear points (at most 5) with a sensible assumed_default for each.
   Mark essential=true ONLY when no reasonable default exists and a wrong guess would make the app useless.
   Most requests have no essential ambiguities.
+- Every app is delivered as a web application (a backend plus pages in the browser), even when the description
+  says "command line", "script" or "API": turn typed commands into pages, forms and buttons, set category to
+  "web application", and include requirements for the user interface.
 - Keep app_name short (2-4 words)."""
 
 

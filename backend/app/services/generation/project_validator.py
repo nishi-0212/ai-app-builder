@@ -573,7 +573,9 @@ def _html(ctx: _Ctx, rel: str) -> None:
         if re.match(r"^(?:[a-z]+:|//|#)", url, re.I) or "{{" in url or "{%" in url:
             continue  # external, data:, mailto:, anchors, template expressions
         base = _web_root(ctx, rel) if url.startswith("/") else _parent_parts(rel)
-        if not _resolve_relative(ctx, base, url):
+        # A backend that serves static/ at /static (FastAPI StaticFiles, Express static) makes "/static/x.css"
+        # a path from the project root, not from the folder index.html is in.
+        if not _resolve_relative(ctx, base, url) and not (url.startswith("/") and _resolve_relative(ctx, (), url)):
             severity = "warning" if kind == "asset" else "error"
             ctx.add(severity, "imports", f"Referenced {kind} '{url}' does not exist in the project", rel, line)
 

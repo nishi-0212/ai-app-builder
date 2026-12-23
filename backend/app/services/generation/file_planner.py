@@ -13,6 +13,7 @@ import heapq
 
 from app.schemas.generation import ArchitecturePlan, FileManifest, PlannedFile, RequirementAnalysis
 from app.services.generation.architecture_generator import architecture_brief, requirements_brief
+from app.services.generation.app_shape import WEB_APP_SHAPE
 from app.services.llm.base_provider import ChatMessage, CompletionRequest
 from app.services.llm.provider_manager import AIContext, ProviderManager
 
@@ -24,7 +25,8 @@ Rules:
 - Include the dependency manifest (requirements.txt for Python, package.json for Node) and a short README.md.
 - Do not include binary files (images, fonts), lock files, virtual environments, node_modules or build output.
 - depends_on lists the OTHER planned files this file imports or references. generation_order: lower first.
-- entry_point is the file that starts the application."""
+- entry_point is the file that starts the application (main.py)."""
+SYSTEM += "\n\n" + WEB_APP_SHAPE
 
 
 class PlanningError(Exception):
