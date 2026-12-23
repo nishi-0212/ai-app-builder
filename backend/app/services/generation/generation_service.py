@@ -15,6 +15,8 @@ and files already completed are not requested again.
 
 from __future__ import annotations
 
+import dataclasses
+
 import asyncio
 import logging
 from pathlib import Path
@@ -64,6 +66,9 @@ PROJECT_STATUS_FOR = {
     "succeeded": "ready", "validation_failed": "validation_failed", "failed": "failed", "cancelled": "cancelled",
 }
 
+
+# The steps that write code: the best model (the owner's allowed paid one) goes first for these.
+CODE_WRITING_PURPOSES = ("generation.code", "generation.correction")
 
 class GenerationService:
     def __init__(
@@ -229,10 +234,11 @@ class GenerationService:
             user = session.get(User, generation.user_id)
             project = session.get(Project, generation.project_id)
             opts = generation.options or {}
-            return context_for_user(
+            ctx = context_for_user(
                 session, user, purpose=purpose, provider=opts.get("provider"), model=opts.get("model"),
                 local_only=bool(opts.get("local_only")), project_id=project.id, project_local_only=project.local_only,
             )
+            return dataclasses.replace(ctx, prefer_paid=purpose in CODE_WRITING_PURPOSES)
 
     def recover_interrupted(self) -> int:
         """Called at startup: runs left active by a stopped server are marked failed (and resumable)."""

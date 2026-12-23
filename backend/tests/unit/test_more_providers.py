@@ -210,3 +210,28 @@ def test_nvidia_key_is_kept_out_of_logs_and_answers(tmp_path):
     settings = make_settings(tmp_path, nvidia_api_key=NVIDIA_KEY)
     assert NVIDIA_KEY in settings.secret_values()
     assert NVIDIA_KEY not in repr(settings)
+
+
+@pytest.mark.anyio
+async def test_writing_code_goes_to_the_allowed_paid_model_first_with_free_fallback(tmp_path, db, fake_ai):
+    from app.services.llm.provider_manager import AIContext
+
+    paid = "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    fake_ai.models_outcome["together"] = httpx.Response(200, json=[m for m in TOGETHER_MODELS if m["id"] == paid])
+    settings = make_settings(tmp_path, together_api_key=TOGETHER_KEY, together_paid_models=paid,
+                             ai_provider_priority="groq,together")
+    manager = build_manager(settings, db, fake_ai)
+    code = AIContext(purpose="generation.code", prefer_paid=True)
+    result = await manager.complete(REQ, code)
+    assert (result.provider, result.model) == ("together", paid)
+    assert fake_ai.completion_requests("groq") == []
+    assert (await manager.complete(REQ, AIContext(purpose="generation.requirements"))).provider == "groq"  # planning: free
+    # a model picked in Settings still comes first
+    assert (await manager.complete(REQ, AIContext(purpose="generation.code", prefer_paid=True, provider="groq"))).provider == "groq"
+    # if DeepSeek fails, the free models take over
+    fake_ai.queue("together", error_response(402, "no credit"), error_response(402, "no credit"), error_response(402, "no credit"))
+    assert (await manager.complete(REQ, code)).provider == "groq"
+    settings.ai_paid_first_for_code = False
+    before = len(fake_ai.completion_requests("together"))
+    assert (await manager.complete(REQ, code)).provider == "groq"
+    assert len(fake_ai.completion_requests("together")) == before

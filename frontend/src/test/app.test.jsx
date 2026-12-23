@@ -291,3 +291,18 @@ describe('readme code under steps', () => {
     expect(items[0].textContent).not.toContain('```')
   })
 })
+
+describe('running bar', () => {
+  it('says what is running in plain words, without commands', async () => {
+    const { BusyBanner } = await import('../components/Busy.jsx')
+    fakeApi({
+      'GET /api/jobs': [{ id: 'j1', project_id: 3, job_type: 'execution', status: 'running', created_at: new Date().toISOString(),
+        message: 'Running: python -m uvicorn main:app --host 0.0.0.0 --port 8100' }],
+      'GET /api/projects/3/status': { active: { id: 9, job_id: 'j1', kind: 'run' } },
+    })
+    render(<BusyBanner projectId={3} />)
+    expect(await screen.findByText('Your app is running')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/uvicorn|--port|python/)
+    expect(screen.getByRole('button', { name: /Stop it/ })).toBeTruthy()
+  })
+})

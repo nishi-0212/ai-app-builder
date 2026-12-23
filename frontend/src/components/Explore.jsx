@@ -1,15 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { ErrorNote, Note, Progress, Spinner } from './ui.jsx'
 import { Icon } from './icons.jsx'
-import { LiveLog } from './Busy.jsx'
 import { clock, useElapsed } from './fx.jsx'
 
 // How long a web app started from here keeps running (the server stops it after this).
 const EXPLORE_SECONDS = 30 * 60
 // The opened app runs as a separate, unknown site: it can't see this app's sign-in.
 const SANDBOX = 'allow-scripts allow-forms allow-popups allow-modals allow-downloads'
+
+// Which part of the project runs, whether its libraries must be set up first, and what to send to start it.
+function plan(info, env) {
+  const comp = env.components.find((c) => info.web_app && c.path === info.web_app.component && c.stack === info.web_app.stack) || env.components[0]
+  const needsInstall = Boolean(comp && comp.install_required_for.includes('run') && (!comp.installed || comp.installed.backend !== env.backend.selected))
+  // Pressing Start is the go-ahead to run it; without Docker the restricted runner's limits still apply.
+  const target = comp ? { component: comp.path, stack: comp.stack, allow_host_execution: true } : null
+  return { comp, needsInstall, target }
+}
 
 // "Try your app" on the Overview: open it (static site), start it and open it (web app), or run it with your own
 // input (command-line app). Nothing here changes the project's files.
@@ -22,6 +30,10 @@ export function ExploreApp({ projectId }) {
   const [flow, setFlow] = useState(null) // { job, kind: 'install' | 'run', exec, next, web }
   const [args, setArgs] = useState('')
   const [command, setCommand] = useState(null)
+  const [restarting, setRestarting] = useState(false)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const wantRestart = useRef(Boolean(location.state?.restart)) // "Restart the app" after applying a change
 
   const refreshStatus = () => api(`/api/projects/${projectId}/status`).then((s) => { setStatus(s); return s })
   useEffect(() => {
@@ -47,32 +59,29 @@ export function ExploreApp({ projectId }) {
 
   if (!info || !env) return error ? <ErrorNote error={error} /> : <div className="card"><Spinner label="Getting your app ready to open…" /></div>
 
-  const comp = env.components.find((c) => info.web_app && c.path === info.web_app.component && c.stack === info.web_app.stack) || env.components[0]
+  const { comp, needsInstall, target } = plan(info, env)
   const cli = (comp?.commands || []).filter((c) => c.kind === 'run' && !c.server)
-  const needsInstall = comp && comp.install_required_for.includes('run') && (!comp.installed || comp.installed.backend !== env.backend.selected)
-  // Pressing Start is the go-ahead to run it; without Docker the restricted runner's limits still apply.
-  const target = comp ? { component: comp.path, stack: comp.stack, allow_host_execution: true } : null
   const busy = flow && !flow.done
   const otherRun = status?.active && !(flow && flow.exec === status.active.id) && !live
 
-  const run = async (body, web) => {
+  const run = async (body, web, to = target) => {
     setError(null)
     try {
-      const out = await api(`/api/projects/${projectId}/run`, { method: 'POST', body: { ...target, ...body } })
+      const out = await api(`/api/projects/${projectId}/run`, { method: 'POST', body: { ...to, ...body } })
       setFlow({ job: out.job_id, kind: 'run', exec: out.execution.id, web })
       if (web) refreshStatus()
     } catch (e) { setError(e) }
   }
-  const start = async (body, web) => {
+  const start = async (body, web, p = { needsInstall, target }) => {
     setError(null)
-    if (needsInstall) {
+    if (p.needsInstall) {
       try {
-        const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...target, approve: true } })
+        const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...p.target, approve: true } })
         setFlow({ job: out.job_id, kind: 'install', exec: out.execution.id, next: { body, web } })
       } catch (e) { setError(e) }
       return
     }
-    run(body, web)
+    run(body, web, p.target)
   }
   const startWeb = () => start({ command: info.web_app.command, preview: true, timeout_seconds: EXPLORE_SECONDS }, true)
   const startCli = () => {
@@ -82,6 +91,7 @@ export function ExploreApp({ projectId }) {
   }
   const finished = async (job) => {
     const f = flow
+    if (!f || job.id !== f.job) return // an earlier run ending (e.g. the one a restart stopped)
     if (f.kind === 'install') {
       if (job.status !== 'succeeded') {
         setFlow(null)
@@ -101,6 +111,30 @@ export function ExploreApp({ projectId }) {
     if (id) await api(`/api/projects/${projectId}/executions/${id}/stop`, { method: 'POST' }).catch(() => {})
     setOpen(null)
     refreshStatus()
+  }
+  // Stop, wait until it has really stopped, read the project again (a change may need new libraries), start.
+  const restart = async () => {
+    setRestarting(true); setError(null)
+    try {
+      const id = status?.active?.kind === 'run' ? status.active.id : flow?.kind === 'run' && !flow.done ? flow.exec : null
+      if (id) await api(`/api/projects/${projectId}/executions/${id}/stop`, { method: 'POST' }).catch(() => {})
+      setOpen(null); setFlow(null)
+      for (let i = 0; i < 60; i++) {
+        const s = await refreshStatus()
+        if (!s.active) break
+        await new Promise((r) => setTimeout(r, 750))
+      }
+      const [freshInfo, freshEnv] = await Promise.all([api(`/api/projects/${projectId}/preview`), api(`/api/projects/${projectId}/environment`)])
+      setInfo(freshInfo); setEnv(freshEnv)
+      const p = plan(freshInfo, freshEnv)
+      if (!freshInfo.web_app) throw new Error('This app can no longer be started from here after the change. Open "Test it" or ask the AI to fix it.')
+      await start({ command: freshInfo.web_app.command, preview: true, timeout_seconds: EXPLORE_SECONDS }, true, p)
+    } catch (e) { setError(e) } finally { setRestarting(false) }
+  }
+  if (wantRestart.current && status && !busy && !restarting) {
+    wantRestart.current = false
+    navigate(location.pathname, { replace: true, state: null })
+    setTimeout(() => { if (info.web_app) restart() }, 0)
   }
 
   return (
@@ -122,20 +156,21 @@ export function ExploreApp({ projectId }) {
             <button className="accent big" disabled={busy || otherRun} onClick={startWeb}><Icon name="play" size={13} />Start the app</button>
           )}
           {open && <a className="button" href={open} target="_blank" rel="noreferrer">Open in a new tab <Icon name="external" size={12} /></a>}
-          {(live || webRunning) && <button className="ghost" onClick={stop}>Stop the app</button>}
+          {(live || webRunning) && <button className="ghost" disabled={restarting} onClick={restart} title="Stop it and start it again, with your latest changes"><Icon name="refresh" size={13} />{restarting ? 'Restarting…' : 'Restart'}</button>}
+          {(live || webRunning) && <button className="ghost" disabled={restarting} onClick={stop}>Stop the app</button>}
           {open && info.static_url && <button className="ghost" onClick={() => setOpen(null)}>Close</button>}
         </div>
       </div>
-      {otherRun && !busy && <Note kind="info">Something else is running for this project right now (see “Running now” at the top of the page). Stop it there, or try again when it finishes.</Note>}
+      {restarting && !webRunning && <Note kind="info">Restarting your app with your latest changes…</Note>}
+      {otherRun && !busy && !restarting && <Note kind="info">Something else is working on this project right now (see the bar at the top of the page). Stop it there, or try again when it finishes.</Note>}
       <ErrorNote error={error} />
 
       {flow?.kind === 'install' && !flow.done && <Progress key={flow.job} jobId={flow.job} kind="install" title="Getting the app ready" onDone={finished} />}
       {flow?.kind === 'run' && flow.web && !flow.done && (
         <>
           {!open && (
-            <Note kind="info"><span>{status?.listening ? 'Your app is up. Opening it…'
-              : `Starting your app… (${clock(startElapsed)}) On the free server this can take a minute or two; the latest lines it printed are below.`}</span>
-              {!status?.listening && <LiveLog jobId={flow.job} />}</Note>
+            <Note kind="info">{status?.listening ? 'Your app is up. Opening it…'
+              : `Starting your app… ${clock(startElapsed)}. On the free server this can take a minute or two.`}</Note>
           )}
           <WatchRun jobId={flow.job} onDone={finished} />
         </>

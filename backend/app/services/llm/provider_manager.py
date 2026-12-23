@@ -91,6 +91,7 @@ class AIContext:
     model: str | None = None  # preferred model on that provider
     local_only: bool = False  # True => only local providers (e.g. private code without consent)
     allow_fallback: bool | None = None  # None => settings.ai_allow_fallback
+    prefer_paid: bool = False  # writing code: the owner's allowed paid models first, free models as fallback
 
 
 @dataclass
@@ -327,10 +328,13 @@ class ProviderManager:
                 skipped.append(_Attempt(name, model, ErrorKind.BUDGET_EXCEEDED, "skipped: daily application budget reached"))
             else:
                 candidates.append((name, model))
-        # Paid models the owner allowed by name come last, after every free model of every service.
-        candidates += [(name, PAID_PASS) for name, model in list(candidates)
-                       if model is None and self.providers[name].allows_paid_models()]
-        return candidates, skipped
+        # Paid models the owner allowed by name come last, after every free model of every service; except for
+        # writing code (when the owner turned that on and nobody picked an AI), where they come first.
+        paid = [(name, PAID_PASS) for name, model in list(candidates)
+                if model is None and self.providers[name].allows_paid_models()]
+        if ctx.prefer_paid and not ctx.provider and self.settings.ai_paid_first_for_code:
+            return paid + candidates, skipped
+        return candidates + paid, skipped
 
     def _backoff(self, attempt: int) -> float:
         base = min(self.settings.ai_backoff_max_seconds, self.settings.ai_backoff_base_seconds * (2**attempt))

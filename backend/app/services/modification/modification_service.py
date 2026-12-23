@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import hashlib
 import logging
 import os
@@ -244,6 +245,7 @@ class ModificationService:
         mod, project = self._load(modification_id)
         root = Path(project.path)
         ctx = self._ai_context(mod, project)
+        code_ctx = dataclasses.replace(ctx, purpose="modification.code", prefer_paid=True)  # writing the edits
         warnings: list[str] = []
 
         # ---- 1. preparing
@@ -351,14 +353,14 @@ class ModificationService:
                 continue
             if change.action == "create":
                 result = await create_file(
-                    self.ai, ctx, request=mod.prompt, plan_text=plan_text, path=change.path,
+                    self.ai, code_ctx, request=mod.prompt, plan_text=plan_text, path=change.path,
                     description=change.description, related=related, context_chars=s.modification_context_chars // 2,
                     max_output_tokens=s.generation_max_output_tokens)
                 originals[change.path], proposed[change.path] = None, result.content
             else:
                 current = texts[change.path]
                 result = await edit_file(
-                    self.ai, ctx, request=mod.prompt, plan_text=plan_text, path=change.path,
+                    self.ai, code_ctx, request=mod.prompt, plan_text=plan_text, path=change.path,
                     description=change.description, current=current, related=related,
                     context_chars=s.modification_context_chars // 2, max_output_tokens=s.modification_edit_output_tokens,
                     retries=s.modification_edit_retries, updated=set(proposed))
@@ -391,7 +393,7 @@ class ModificationService:
             for path, problems in fixable.items():
                 try:
                     result = await edit_file(
-                        self.ai, ctx, request=mod.prompt, plan_text=plan_text, path=path,
+                        self.ai, code_ctx, request=mod.prompt, plan_text=plan_text, path=path,
                         description=descriptions.get(path, ""), current=proposed[path], related=related,
                         context_chars=s.modification_context_chars // 2,
                         max_output_tokens=s.modification_edit_output_tokens, retries=s.modification_edit_retries,

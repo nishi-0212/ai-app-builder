@@ -150,6 +150,8 @@ class Settings(BaseSettings):
     # the user's computer. Default: on in production (a server), off on a copy running on your own computer.
     browser_ai_enabled: bool | None = None
     browser_ai_timeout_seconds: float = Field(default=600.0, gt=0)  # local models can be slow
+    # Writing and changing code goes to those paid models first (better code); every other step stays free-first.
+    ai_paid_first_for_code: bool = True
     together_paid_models: CsvList = Field(default_factory=lambda: ["deepseek-ai/DeepSeek-V4.1-Flash-1214"])
 
     # Another AI on this computer with an OpenAI-compatible server (LM Studio, llama.cpp, Jan, vLLM, LocalAI...).

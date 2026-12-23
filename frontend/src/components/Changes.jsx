@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { Details, DiffView, ErrorNote, Note, Progress, Spinner, when } from './ui.jsx'
 import { TestResult } from './Testing.jsx'
@@ -64,6 +64,8 @@ export function Review({ projectId, modId, onChanged, compact = false }) {
   const [check, setCheck] = useState(null) // tests started after applying: { job, exec }
   const [checkDone, setCheckDone] = useState(false)
   const [note, setNote] = useState(null)
+  const [restartHint, setRestartHint] = useState(false) // the running app still has the old version
+  const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const toast = useToast()
@@ -71,7 +73,7 @@ export function Review({ projectId, modId, onChanged, compact = false }) {
   useEffect(() => { load() }, [projectId, modId])
 
   const act = async (action) => {
-    setBusy(true); setError(null); setNote(null)
+    setBusy(true); setError(null); setNote(null); setRestartHint(false)
     try {
       const body = { modification_id: modId }
       if (action === 'apply') Object.assign(body, confirmed, { run_tests: true, allow_host_execution: true })
@@ -82,7 +84,7 @@ export function Review({ projectId, modId, onChanged, compact = false }) {
           setCheck({ job: out.tests.job_id, exec: out.tests.execution_id, kind: installFirst ? 'install' : 'test' }); setCheckDone(false)
         }
         else if (/already running/i.test(out.tests?.error || '')) {
-          setNote('Your app is still running the version from before this change. Stop it and start it again on Overview to see the change, then check it in "Test it".')
+          setRestartHint(true)
         } else setNote('Open "Test it" to check the change with the project\'s tests.')
       }
       await load()
@@ -140,6 +142,13 @@ export function Review({ projectId, modId, onChanged, compact = false }) {
       )}
       {mod.approval_status === 'reverted' && <p className="muted">This change was undone {when(mod.reverted_at)}.</p>}
       {note && <Note>{note}</Note>}
+      {restartHint && (
+        <Note kind="info">
+          <span>Your app is still running the version from before this change.</span>{' '}
+          <button className="primary small" onClick={() => navigate(`/projects/${projectId}`, { state: { restart: true } })}>
+            <Icon name="refresh" size={13} />Restart the app</button>
+        </Note>
+      )}
       {check && <Progress key={check.job} jobId={check.job} kind={check.kind}
         title={check.kind === 'install' ? 'Setting up the project again (its libraries changed)' : 'Checking the change with the tests'}
         onDone={(job) => {
