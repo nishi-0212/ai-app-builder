@@ -18,7 +18,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
-from app.core.logging import redact
+from app.core.plain_errors import SOMETHING_WENT_WRONG
 from app.services.jobs.job_store import JobStore
 
 logger = logging.getLogger(__name__)
@@ -118,8 +118,7 @@ class LocalJobRunner:
             self.store.finish(job_id, "failed", message=exc.message, error=exc.message, result=exc.result)
         except Exception as exc:  # never let a job crash silently
             logger.exception("Job %s crashed", job_id)
-            error = redact(f"{type(exc).__name__}: {exc}")
-            self.store.finish(job_id, "failed", message="Internal error while running the job", error=error)
+            self.store.finish(job_id, "failed", message=SOMETHING_WENT_WRONG, error=SOMETHING_WENT_WRONG)
 
     def cancel(self, job_id: str) -> bool:
         """Request cancellation; interrupts an in-flight AI call. Returns True if the job was live here."""

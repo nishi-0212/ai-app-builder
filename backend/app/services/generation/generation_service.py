@@ -33,7 +33,7 @@ from app.core.exceptions import (
     NotFoundError,
     UsageLimitExceededError,
 )
-from app.core.logging import redact
+from app.core.plain_errors import SOMETHING_WENT_WRONG, ai_problem
 from app.database.connection import Database
 from app.models._common import utcnow
 from app.models.conversation import Conversation
@@ -271,15 +271,15 @@ class GenerationService:
             self._update(generation_id, status="cancelled", error="Cancelled by the user")
             raise
         except (AIUnavailableError, AIResponseError) as exc:
-            message = f"{exc.message}. Completed stages are kept; resume with POST /api/projects/{{id}}/generate/retry."
-            self._fail(generation_id, message, details=exc.details)
+            logger.warning("Generation %s stopped: %s (%s)", generation_id, exc.message, exc.details)
+            self._fail(generation_id, ai_problem(exc) + " The finished steps are kept: press Try again to continue.")
         except (PlanningError, CodeGenerationError, UnsafePathError) as exc:
             self._fail(generation_id, str(exc))
         except JobFailed:
             raise
         except Exception as exc:
             logger.exception("Generation %s crashed", generation_id)
-            self._fail(generation_id, redact(f"Internal error: {type(exc).__name__}: {exc}"))
+            self._fail(generation_id, SOMETHING_WENT_WRONG)
         raise AssertionError("unreachable")
 
     def _fail(self, generation_id: int, message: str, details: dict | None = None) -> None:

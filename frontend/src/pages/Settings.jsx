@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useParams } from 'react-router-dom'
 import { api, isDemoSession } from '../api.js'
-import { Details, ErrorNote, Note, Spinner, when } from '../components/ui.jsx'
+import { ErrorNote, Note, Spinner, when } from '../components/ui.jsx'
 import { useToast } from '../components/feedback.jsx'
+import { GitHubAccount } from '../components/GitHubConnect.jsx'
 import { Icon } from '../components/icons.jsx'
 import * as bridge from '../localBridge.js'
 
@@ -26,9 +27,10 @@ export default function Settings() {
       <div className="tabs">
         <NavLink to="/settings" end className={section === 'ai' ? 'active' : ''}>AI assistant</NavLink>
         <NavLink to="/settings/usage" className={section === 'usage' ? 'active' : ''}>Usage</NavLink>
+        <NavLink to="/settings/github" className={section === 'github' ? 'active' : ''}>GitHub</NavLink>
         <NavLink to="/settings/account" className={section === 'account' ? 'active' : ''}>Account</NavLink>
       </div>
-      {section === 'usage' ? <Usage /> : section === 'account' ? <Account /> : <AISettings />}
+      {section === 'usage' ? <Usage /> : section === 'account' ? <Account /> : section === 'github' ? <GitHubAccount /> : <AISettings />}
     </div>
   )
 }
@@ -318,8 +320,7 @@ function Usage() {
   )
 }
 
-// Why requests to each AI service failed, in plain words, with the service's own words underneath.
-// A service that keeps failing is skipped for a while automatically.
+// Why requests to each AI service failed, in plain words. A service that keeps failing is skipped for a while.
 export function Problems({ providers }) {
   const failing = providers.filter((p) => p.problems?.length > 0)
   if (failing.length === 0) return null
@@ -333,7 +334,6 @@ export function Problems({ providers }) {
             {p.problems.map((x) => (
               <li key={x.reason}>
                 {x.reason} <span className="muted small">({x.count}×, last {when(x.last_at)})</span>
-                {x.message && <Details summary="What the service said"><code className="wrap">{x.message}</code></Details>}
               </li>
             ))}
           </ul>

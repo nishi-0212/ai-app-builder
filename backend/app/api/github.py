@@ -6,15 +6,20 @@ import asyncio
 from collections import Counter
 from pathlib import Path
 
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Query, Request, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, SessionDep, get_owned_project
-from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.exceptions import AppError, BadRequestError, NotFoundError
 from app.models.project import Project
 from app.models.repository import CodeFile, Repository
 from app.schemas.github import (
     CodeFileOut,
+    ConnectStartOut,
+    GitHubAccountOut,
     GitHubConnectIn,
     GitHubConnectOut,
     GitHubStatusOut,
@@ -30,9 +35,47 @@ from app.schemas.github import (
 )
 from app.schemas.project import ProjectOut
 from app.services.github.change_sender import ChangeSender
+from app.services.github.github_account import DEFAULT_RETURN, GitHubAccounts, safe_return
 from app.utils.file_utils import UnsafePathError, normalize_relative_path
 
 router = APIRouter(prefix="/api/github", tags=["github"])
+
+
+# ---- "Connect GitHub": the person's own GitHub account (declared before the /{project_id} routes) ------------------
+@router.get("/account", response_model=GitHubAccountOut)
+def github_account(user: CurrentUser, request: Request) -> GitHubAccountOut:
+    with request.app.state.db.session() as session:
+        return GitHubAccountOut(**GitHubAccounts(request.app.state.github).status(session.merge(user)))
+
+
+@router.get("/oauth/start", response_model=ConnectStartOut)
+def connect_start(user: CurrentUser, request: Request, return_to: str | None = Query(None, max_length=300)) -> ConnectStartOut:
+    """The link to GitHub's "Authorize" page. GitHub then sends the browser back to /oauth/callback."""
+    accounts = GitHubAccounts(request.app.state.github)
+    return ConnectStartOut(url=accounts.authorize_url(user.id, request.app.state.jwt_secret, return_to))
+
+
+@router.get("/oauth/callback", include_in_schema=False)
+async def connect_callback(request: Request, code: str | None = Query(None, max_length=200),
+                           state: str | None = Query(None, max_length=2000),
+                           error: str | None = Query(None, max_length=200)) -> RedirectResponse:
+    """GitHub sends the browser here (no sign-in header on this request: ``state`` says who it is for)."""
+    def back(path: str, **query: str) -> RedirectResponse:
+        return RedirectResponse(f"{safe_return(path)}{'&' if '?' in path else '?'}{urlencode(query)}", status_code=303)
+
+    if error or not code or not state:
+        return back(DEFAULT_RETURN, github="error", message="GitHub was not connected (access was not allowed).")
+    try:
+        _, path, _login = await GitHubAccounts(request.app.state.github).finish(code, state, request.app.state.jwt_secret)
+    except AppError as exc:
+        return back(DEFAULT_RETURN, github="error", message=exc.message)
+    return back(path, github="connected")
+
+
+@router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+async def github_disconnect(user: CurrentUser, request: Request) -> None:
+    """Forget the connected account (and withdraw this app's permission on GitHub)."""
+    await GitHubAccounts(request.app.state.github).disconnect(user.id)
 
 
 def _repo_project(session, user, project_id: int) -> tuple[Project, Repository]:
@@ -57,10 +100,13 @@ def repository_out(repo: Repository) -> RepositoryOut:
 async def connect(body: GitHubConnectIn, user: CurrentUser, request: Request) -> GitHubConnectOut:
     """Validate, clone and analyse a GitHub repository (background job). The remote is never modified."""
     service = request.app.state.github
-    await service.check_repository(body)  # a wrong link fails here, on the form, not as a failed project
+    account = GitHubAccounts(service).token_for(user.id)  # the person's connected GitHub account opens private repos
+    await service.check_repository(body, fallback_token=account)  # a wrong link fails here, on the form
     with request.app.state.db.session() as session:
         user = session.merge(user)
-        project, _repo, job_id, token = service.connect(session, user, body)
+        project, repo, job_id, token = service.connect(session, user, body)
+        if not token and repo.protocol == "https":
+            token = account
         out = GitHubConnectOut(project=ProjectOut.model_validate(project), job_id=job_id,
                                events_url=f"/api/jobs/{job_id}/events")
     service.submit_connect(out.project.id, job_id, token, ai_summary=body.ai_summary)
@@ -75,6 +121,8 @@ async def retry(project_id: int, user: CurrentUser, request: Request) -> GitHubC
         user = session.merge(user)
         project = get_owned_project(session, user, project_id)
         job_id, token = service.retry(session, user, project)
+        if not token and project.repository.protocol == "https":
+            token = GitHubAccounts(service).token_for(user.id)
         out = GitHubConnectOut(project=ProjectOut.model_validate(project), job_id=job_id,
                                events_url=f"/api/jobs/{job_id}/events")
     service.submit_connect(project_id, job_id, token, ai_summary=True)
@@ -224,7 +272,10 @@ async def send_status(project_id: int, user: CurrentUser, request: Request) -> S
             reason = "ssh"
         elif not pending.commits:
             reason = "nothing_to_send"
+        me = session.merge(user)
         return SendStatusOut(changes=pending.commits[-50:], token_saved=repo.encrypted_token is not None,
+                             account_connected=bool(me.github_token), account_login=me.github_login,
+                             connect_available=request.app.state.settings.github_oauth_enabled,
                              can_send=reason is None, reason=reason, pull_request=sender.latest(repo))
 
 

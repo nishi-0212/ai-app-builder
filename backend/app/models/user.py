@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.connection import Base
@@ -25,6 +25,10 @@ class User(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), default="active", server_default="active", nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     email_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    # The GitHub account connected with "Connect GitHub" (its access token, encrypted like saved tokens).
+    github_login: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    github_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    github_connected_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     projects: Mapped[list[Project]] = relationship(back_populates="owner", cascade="all, delete-orphan")
     ai_preference: Mapped[UserAIPreference | None] = relationship(

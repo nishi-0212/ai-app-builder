@@ -8,10 +8,8 @@ from typing import Any
 
 from sqlalchemy import case, func, select
 
-from app.core.logging import redact
 from app.database.connection import Database
 from app.models.usage import UsageRecord
-from app.services.llm.base_provider import hide_account_ids
 
 logger = logging.getLogger(__name__)
 
@@ -135,26 +133,22 @@ class UsageTracker:
 
     def recent_problems(self, user_id: int, since: datetime, *,
                         per_provider: int = 4) -> dict[str, list[dict[str, Any]]]:
-        """Per service: why its requests failed, grouped by plain reason, most frequent first, with the service's
-        own latest message (keys, account and organization ids hidden)."""
+        """Per service: why its requests failed, grouped by plain reason, most frequent first. The services' own
+        (technical) messages stay in the usage records and the server log; they are not shown to people."""
         with self._db.session() as session:
             rows = session.execute(
-                select(UsageRecord.provider, UsageRecord.model, UsageRecord.error_kind, UsageRecord.error_message,
-                       UsageRecord.created_at)
+                select(UsageRecord.provider, UsageRecord.error_kind, UsageRecord.error_message, UsageRecord.created_at)
                 .where(UsageRecord.user_id == user_id, UsageRecord.created_at >= since,
                        UsageRecord.status != "success")
                 .order_by(UsageRecord.created_at.desc())
                 .limit(1000)
             ).all()
         groups: dict[str, dict[str, dict[str, Any]]] = {}
-        for provider, model, kind, message, at in rows:  # newest first: the first one seen is the latest
+        for provider, kind, message, at in rows:  # newest first: the first one seen is the latest
             reason = plain_reason(kind, message)
             item = groups.setdefault(provider, {}).get(reason)
             if item is None:
-                groups[provider][reason] = {
-                    "reason": reason, "kind": kind, "count": 1, "model": model, "last_at": at,
-                    "message": hide_account_ids(redact(message or ""))[:300] or None,
-                }
+                groups[provider][reason] = {"reason": reason, "count": 1, "last_at": at}
             else:
                 item["count"] += 1
         return {provider: sorted(by_reason.values(), key=lambda i: -i["count"])[:per_provider]

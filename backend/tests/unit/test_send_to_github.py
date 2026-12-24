@@ -81,8 +81,8 @@ def test_nothing_is_sent_without_confirmation_a_token_and_an_applied_change(env:
     assert send(env, pid, 400, confirm=True)["error"]["details"]["reason"] == "token_needed"
     assert send(env, pid, 400, confirm=True, token=TOKEN)["error"]["details"]["reason"] == "nothing_to_send"
     status = env.get(f"/api/github/{pid}/send").json()
-    assert status == {"changes": [], "token_saved": False, "can_send": False, "reason": "nothing_to_send",
-                      "pull_request": None}
+    assert status == {"changes": [], "token_saved": False, "account_connected": False, "account_login": None,
+                      "connect_available": False, "can_send": False, "reason": "nothing_to_send", "pull_request": None}
     assert branches(env.fixture) == ["feature", "main"]  # GitHub's copy got nothing
     assert not [c for c in gh.calls if c[0] == "POST"]
 
@@ -130,7 +130,7 @@ def test_a_token_without_pull_request_rights_still_leaves_the_branch(env: Env, g
     error = send(env, pid, 409, confirm=True, token=TOKEN)["error"]
     assert error["details"]["reason"] == "pull_request_failed"
     assert error["details"]["branch"] in branches(env.fixture)
-    assert "Pull requests: Read and write" in error["message"]
+    assert "You can open it on GitHub yourself" in error["message"] and "HTTP" not in error["message"]
 
 
 def test_the_preview_link_comes_from_the_hosting_service(env: Env, gh: FakeGitHub) -> None:
@@ -172,7 +172,7 @@ def test_a_preview_link_in_a_bot_comment_is_used_but_not_one_from_a_person(env: 
 
 def test_refusals_and_links_in_plain_words() -> None:
     refused = ChangeSender._push_refused(GitOperationError("Access denied", "auth"))
-    assert refused.details == {"reason": "token_cannot_write"} and "Contents: Read and write" in refused.message
+    assert refused.details == {"reason": "token_cannot_write"} and "can't change this repository" in refused.message
     assert safe_url("https://a.onrender.com/x") == "https://a.onrender.com/x"
     for bad in ("http://a.onrender.com", "javascript:alert(1)", "https://user:pw@a.onrender.com", None, 5):
         assert safe_url(bad) is None

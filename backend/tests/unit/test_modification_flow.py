@@ -293,12 +293,12 @@ def test_failed_apply_restores_every_file(env: Env) -> None:
 
     workspace.commit_paths = broken_commit
     r = env.post("apply", modification_id=mod["id"])
-    assert r.status_code == 409 and "every file was restored" in r.json()["error"]["message"]
+    assert r.status_code == 409 and "every file was put back as it was" in r.json()["error"]["message"]
     assert env.read("app/store.py") == STORE and env.read("app/main.py") == MAIN
     assert not (env.root / "app/pagination.py").exists()
     assert git(env.root, "status", "--porcelain") == ""
     after = env.change(mod["id"])
-    assert after["approval_status"] == "pending" and "disk full" in after["error"]
+    assert after["approval_status"] == "pending" and "disk full" not in after["error"]  # the details are logged only
     del workspace.commit_paths  # back to the real method: the same proposal can still be applied
     assert env.post("apply", modification_id=mod["id"]).status_code == 200
 
@@ -429,9 +429,9 @@ def test_ai_outage_fails_with_reasons_and_changes_nothing(env: Env) -> None:
         env.fake_ai.queue(provider, *[error_response(429, "quota exceeded")] * 20)
     mod, job = env.propose()
     assert job["status"] == "failed" and mod["approval_status"] == "failed"
-    assert job["error"].startswith("All AI providers failed") and "gemini/" in job["error"]
-    assert "rate_limit" in job["error"] or "quota" in job["error"]
-    assert "Nothing in the project was changed" in job["error"]
+    # plain words only: which services failed and why is in the server log, not on the page
+    assert job["error"] == ("The AI services are busy or out of free requests right now. Please try again in a few "
+                            "minutes. Nothing in your project was changed.")
     assert env.read("app/store.py") == STORE
 
 

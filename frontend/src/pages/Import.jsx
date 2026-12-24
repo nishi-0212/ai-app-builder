@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { ErrorNote } from '../components/ui.jsx'
+import { ConnectButton } from '../components/GitHubConnect.jsx'
 
 export function ImportBox() {
   const [url, setUrl] = useState('')
@@ -13,7 +14,10 @@ export function ImportBox() {
   const [privateAI, setPrivateAI] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [account, setAccount] = useState(null) // the connected GitHub account opens private projects
   const navigate = useNavigate()
+  useEffect(() => { if (more && !account) api('/api/github/account').then(setAccount).catch(() => {}) }, [more])
+  const tokenField = account && !account.connected && !account.available // only where accounts can't be connected
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true); setError(null)
@@ -40,8 +44,13 @@ export function ImportBox() {
           <div className="grid2">
             <div className="field"><label htmlFor="branch">Branch <span className="muted">(optional)</span></label>
               <input id="branch" type="text" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="The main branch if empty" /></div>
-            <div className="field"><label htmlFor="token">Access token for a private project</label>
-              <input id="token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Read-only GitHub token" /></div>
+            {tokenField && <div className="field"><label htmlFor="token">Access token for a private project</label>
+              <input id="token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Read-only GitHub token" /></div>}
+            {account?.connected && <p className="muted small">Your GitHub account <strong>{account.login}</strong> is connected, so your private projects open too.</p>}
+            {account && !account.connected && account.available && (
+              <div className="field"><span className="muted small">Private project? Connect your GitHub account first.</span>
+                <div><ConnectButton className="ghost" /></div></div>
+            )}
           </div>
           {token && <label className="check"><input type="checkbox" checked={saveToken} onChange={(e) => setSaveToken(e.target.checked)} />
             <span>Remember the token (stored encrypted)</span></label>}

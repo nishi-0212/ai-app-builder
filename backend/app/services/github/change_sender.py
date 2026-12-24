@@ -13,6 +13,7 @@ server having to build it.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,8 +24,11 @@ from urllib.parse import urlsplit
 from app.core.exceptions import BadRequestError, ConflictError
 from app.models.project import Project
 from app.models.repository import Repository
+from app.services.github.github_account import GitHubAccounts
 from app.services.github.repo_url import InvalidRepositoryInput, validate_branch_name, validate_token
 from app.services.github.repository_manager import GitOperationError
+
+logger = logging.getLogger(__name__)
 
 PREVIEW_TAG = "[render preview]"  # Render makes previews (in its default "Manual" mode) for PRs with this in the title
 PREVIEW_HOSTS = re.compile(r"https://[a-z0-9][a-z0-9.-]*\.(?:onrender\.com|vercel\.app|netlify\.app)(?:/[^\s)<>\]\"'`]*)?",
@@ -32,6 +36,9 @@ PREVIEW_HOSTS = re.compile(r"https://[a-z0-9][a-z0-9.-]*\.(?:onrender\.com|verce
 WAITING_STATES = ("pending", "queued", "in_progress")
 TOKEN_HELP = ("Make a fine-grained token on GitHub (Settings → Developer settings → Personal access tokens) for this "
               "repository with 'Contents: Read and write' and 'Pull requests: Read and write'.")
+CONNECT_HELP = "Connect your GitHub account first, so the changes can be sent."
+CANNOT_WRITE = ("Your GitHub account can't change this repository. Only its owner, or people they gave access to, "
+                "can send changes to it.")
 NO_PREVIEW_HELP = ("No preview yet. A preview appears only if this repository is hosted on Render (or Vercel or "
                    "Netlify) with pull request previews switched on. On Render: open the service, then Previews → "
                    "Pull Request Previews → Edit → Automatic (or Manual) → Save.")
@@ -87,6 +94,10 @@ class ChangeSender:
         except Exception:  # noqa: BLE001 - a key change makes old tokens unreadable: ask for a new one
             return None
 
+    def token(self, project: Project, repo: Repository) -> str | None:
+        """A token saved for this project, else the owner's connected GitHub account."""
+        return self.saved_token(repo) or GitHubAccounts(self.github).token_for(project.user_id)
+
     def _git(self, root: Path, *args: str, token: str | None = None, timeout: float | None = None) -> str:
         self.hooks.mkdir(parents=True, exist_ok=True)
         out, _err = self.git.run_git(["-c", f"core.hooksPath={self.hooks.resolve().as_posix()}", *args], cwd=root,
@@ -125,9 +136,10 @@ class ChangeSender:
             given = validate_token(token)
         except InvalidRepositoryInput as exc:
             raise BadRequestError(str(exc), details={"reason": "token_invalid"}) from exc
-        token = given or self.saved_token(repo)
+        token = given or self.token(project, repo)
         if not token:
-            raise BadRequestError("GitHub needs a token that can write to this repository. " + TOKEN_HELP,
+            raise BadRequestError(CONNECT_HELP if self.settings.github_oauth_enabled
+                                  else "GitHub needs a token that can write to this repository. " + TOKEN_HELP,
                                   details={"reason": "token_needed"})
         pending = await asyncio.to_thread(self.pending, project)
         if not pending.commits:
@@ -176,10 +188,10 @@ class ChangeSender:
         branch_url = f"{repo.url}/tree/{branch}"
         if status != 201 or not isinstance(data, dict):
             reason = (data or {}).get("message") if isinstance(data, dict) else None
+            logger.warning("Opening the pull request failed (HTTP %s): %s", status, str(reason)[:200])
             raise ConflictError(
-                f"Your changes are on GitHub in the branch '{branch}', but the pull request could not be opened"
-                + (f" (GitHub said: {str(reason)[:200]})" if reason else "") + ". You can open it on GitHub yourself. "
-                + (TOKEN_HELP if status in (401, 403, 404) else ""),
+                f"Your changes are on GitHub in the branch '{branch}', but the pull request could not be opened. "
+                "You can open it on GitHub yourself.",
                 details={"reason": "pull_request_failed", "branch": branch, "branch_url": branch_url})
         record = {"number": int(data["number"]), "url": safe_url(data.get("html_url")) or branch_url,
                   "branch": branch, "commit": commit, "title": heading, "sent_at": _now()}
@@ -195,9 +207,9 @@ class ChangeSender:
     @staticmethod
     def _push_refused(exc: GitOperationError) -> BadRequestError | ConflictError:
         if exc.kind in ("auth", "not_found"):
-            return BadRequestError("GitHub refused the upload: this token can't write to the repository. " + TOKEN_HELP,
-                                   details={"reason": "token_cannot_write"})
-        return ConflictError(f"The changes could not be sent to GitHub: {exc.message}",
+            return BadRequestError(CANNOT_WRITE, details={"reason": "token_cannot_write"})
+        logger.warning("Sending changes to GitHub failed: %s", exc.message)
+        return ConflictError("The changes could not be sent to GitHub. Please try again in a minute.",
                              details={"reason": exc.kind})
 
     # ---- preview -------------------------------------------------------------------------------
@@ -206,7 +218,7 @@ class ChangeSender:
         last = self.latest(repo)
         if not last:
             return {"state": "none", "pull_request": None, "preview_url": None, "message": None}
-        token = self.saved_token(repo)
+        token = self.token(project, repo)
         base = f"/repos/{repo.owner}/{repo.name}"
         pr = dict(last, state="open")
         status, data = await self.api.call("GET", f"{base}/pulls/{last['number']}", token)
@@ -216,7 +228,7 @@ class ChangeSender:
         elif status in (401, 403, 404):
             return {"state": "unknown", "pull_request": pr, "preview_url": None,
                     "message": "GitHub did not let us read this pull request"
-                               + (" (this repository is private: save a token when you send changes)."
+                               + (" (this repository is private: connect your GitHub account)."
                                   if not token else ".")}
         elif status == 0:
             return {"state": "unknown", "pull_request": pr, "preview_url": None,

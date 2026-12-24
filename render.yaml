@@ -38,6 +38,10 @@ services:
         sync: false
       - key: TOGETHER_API_KEY         # optional; free models, then paid DeepSeek as a last resort
         sync: false
+      - key: GITHUB_OAUTH_CLIENT_ID   # "Connect GitHub": from your GitHub OAuth App (see README)
+        sync: false
+      - key: GITHUB_OAUTH_CLIENT_SECRET
+        sync: false
       - key: BREVO_API_KEY            # optional; sign-up confirmation and password reset emails (Brevo free plan)
         sync: false
       - key: EMAIL_FROM_ADDRESS       # the sender address you confirmed in Brevo

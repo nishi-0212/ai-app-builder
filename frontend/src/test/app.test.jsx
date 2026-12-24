@@ -14,6 +14,7 @@ import Settings, { Problems } from '../pages/Settings.jsx'
 import { Choices } from '../pages/Project.jsx'
 import { QualityNotes, plainIssue } from '../components/QualityNotes.jsx'
 import { SendToGitHub, changeName } from '../components/SendToGitHub.jsx'
+import { GitHubAccount, GitHubReturnNotice } from '../components/GitHubConnect.jsx'
 import Login from '../pages/Login.jsx'
 import { fakeApi } from './fakeApi.js'
 
@@ -405,7 +406,7 @@ describe('third retest', () => {
     { provider: 'together', requests: 26, failed: 0, problems: [] }]} />)
     expect(screen.getByText('Why some requests failed')).toBeInTheDocument()
     expect(screen.getByText(/Its free requests for today/)).toBeInTheDocument()
-    expect(screen.getByText('You exceeded your current quota')).toBeInTheDocument()
+    expect(screen.queryByText('You exceeded your current quota')).toBeNull() // the service's own words are not shown
     expect(screen.queryByText('together')).toBeNull()
   })
   it('keeps the technical notes with the code changes', async () => {
@@ -415,5 +416,46 @@ describe('third retest', () => {
     wrap(<Review projectId={1} modId={6} />)
     expect(await screen.findByText('The list no longer flickers when you type.')).toBeInTheDocument()
     expect(screen.getByText(/Wrap rows in memo/).closest('details')).not.toBeNull()
+  })
+})
+
+describe('connect github', () => {
+  const STATUS = { changes: ['AI modification #1: Add a dark mode'], token_saved: false, can_send: true, reason: null, pull_request: null }
+  it('asks to connect GitHub instead of a token, then sends with the connected account', async () => {
+    let connected = false
+    const calls = fakeApi({
+      'GET /api/github/1/send': () => ({ ...STATUS, connect_available: true, account_connected: connected, account_login: connected ? 'octo-cat' : null }),
+      'POST /api/github/1/send': { number: 7, url: 'https://github.com/acme/shop/pull/7', branch: 'b', title: 't', sent_at: '2026-12-24T10:00:00Z', updated: false, commits: 1 },
+      'GET /api/github/1/preview': { state: 'waiting', preview_url: null, pull_request: null, message: null },
+    })
+    const first = wrap(<SendToGitHub projectId={1} />)
+    expect(await screen.findByRole('button', { name: /Connect GitHub/ })).toBeInTheDocument()
+    expect(screen.queryByLabelText(/GitHub token/)).toBeNull() // no tokens to copy
+    expect(screen.getByRole('button', { name: 'Send to GitHub' })).toBeDisabled()
+    first.unmount()
+    connected = true
+    wrap(<SendToGitHub projectId={1} />)
+    expect(await screen.findByText('octo-cat')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Send to GitHub' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, send' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+    expect(calls.find((c) => c.method === 'POST').body).toEqual({ confirm: true }) // the account is used, no token sent
+  })
+  it('shows the connected account in Settings and can disconnect it', async () => {
+    let connected = true
+    const calls = fakeApi({
+      'GET /api/github/account': () => ({ available: true, connected, login: connected ? 'octo-cat' : null, connected_at: null }),
+      'DELETE /api/github/account': { status: 204 },
+    })
+    wrap(<GitHubAccount />)
+    expect(await screen.findByText('octo-cat')).toBeInTheDocument()
+    connected = false
+    await userEvent.click(screen.getByRole('button', { name: 'Disconnect GitHub' }))
+    expect(await screen.findByRole('button', { name: /Connect GitHub/ })).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(true)
+  })
+  it('says in plain words when GitHub was not connected', async () => {
+    wrap(<GitHubReturnNotice />, '/settings/github?github=error&message=GitHub%20was%20not%20connected%20(access%20was%20not%20allowed).')
+    expect(await screen.findByText(/GitHub was not connected \(access was not allowed\)/)).toBeInTheDocument()
   })
 })

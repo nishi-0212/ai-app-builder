@@ -66,14 +66,14 @@ class GitHubAPI:
                 primary_language=data.get("language"),
             )
         if response.status_code == 401:
-            raise RepositoryAccessError("GitHub rejected the access token (invalid or expired)")
+            raise RepositoryAccessError("GitHub did not accept your sign-in. Connect your GitHub account again.")
         if response.status_code == 404:
             if token:
                 raise RepositoryAccessError(
-                    f"Repository {ref.full_name} was not found, or the token has no access to it"
+                    f"{ref.full_name} was not found, or your GitHub account can't see it. Check the link."
                 )
             raise RepositoryAccessError(
-                f"Repository {ref.full_name} was not found. If it is private, provide a personal access token"
+                f"{ref.full_name} was not found. Check the link. If it is private, connect your GitHub account first."
             )
         return None  # 403 rate limit, 5xx, ...: continue with git's own checks
 

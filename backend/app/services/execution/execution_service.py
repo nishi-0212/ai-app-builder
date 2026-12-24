@@ -34,6 +34,7 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.core.exceptions import AppError, BadRequestError, ConflictError, NotFoundError
 from app.core.logging import redact
+from app.core.plain_errors import SOMETHING_WENT_WRONG
 from app.core.security import resolve_jwt_secret
 from app.database.connection import Database
 from app.models._common import utcnow
@@ -564,12 +565,13 @@ class ExecutionService:
         except JobFailed:
             raise
         except (SandboxError, OSError) as exc:
-            message = redact(f"Could not prepare the execution: {exc}")
+            logger.warning("Execution %s could not be prepared: %s", execution_id, redact(str(exc)))
+            message = "The app could not be prepared to run. Please try again in a minute."
             self._update(execution_id, status="failed", finished_at=utcnow(), error=message)
             raise JobFailed(message, result={"execution_id": execution_id, "status": "failed"}) from None
         except Exception as exc:
             logger.exception("Execution %s crashed", execution_id)
-            message = redact(f"Internal error: {type(exc).__name__}: {exc}")
+            message = SOMETHING_WENT_WRONG
             self._update(execution_id, status="failed", finished_at=utcnow(), error=message)
             raise JobFailed(message, result={"execution_id": execution_id, "status": "failed"}) from None
 

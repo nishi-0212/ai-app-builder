@@ -295,7 +295,7 @@ def test_failure_then_resume_skips_completed_stages(
     assert job["status"] == "failed"
     project_id = started["project"]["id"]
     gen = client.get(f"/api/projects/{project_id}/generation", headers=auth_headers).json()
-    assert gen["status"] == "failed" and "resume" in gen["error"]
+    assert gen["status"] == "failed" and "press Try again to continue" in gen["error"]
     assert client.get(f"/api/projects/{project_id}", headers=auth_headers).json()["status"] == "failed"
     done_before = {f["path"] for f in gen["files"] if f["status"] == "generated"}
     assert "todo/store.py" in done_before and "main.py" not in done_before

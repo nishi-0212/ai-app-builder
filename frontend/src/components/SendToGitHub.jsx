@@ -3,6 +3,7 @@ import { api } from '../api.js'
 import { ErrorNote, Note, Spinner, when } from './ui.jsx'
 import { useToast } from './feedback.jsx'
 import { Icon } from './icons.jsx'
+import { ConnectButton } from './GitHubConnect.jsx'
 
 const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new'
 
@@ -30,14 +31,14 @@ export function SendToGitHub({ projectId, refreshKey }) {
     setBusy(true); setError(null)
     try {
       const body = { confirm: true }
-      if (!info.token_saved) Object.assign(body, { token: token.trim(), save_token: remember })
+      if (needsToken) Object.assign(body, { token: token.trim(), save_token: remember })
       const out = await api(`/api/github/${projectId}/send`, { method: 'POST', body })
       toast(out.updated ? `Pull request #${out.number} updated` : `Sent: pull request #${out.number}`)
       setToken(''); setAsking(false); setSent((n) => n + 1)
       await load()
     } catch (e) {
       setError(e); setAsking(false)
-      if (e.details?.reason === 'token_cannot_write' || e.details?.reason === 'token_invalid') setInfo((i) => i && { ...i, token_saved: false })
+      if (e.details?.reason === 'token_invalid') setInfo((i) => i && { ...i, token_saved: false })
     } finally { setBusy(false) }
   }
   const forget = async () => {
@@ -45,6 +46,10 @@ export function SendToGitHub({ projectId, refreshKey }) {
   }
 
   if (!info) return error ? <ErrorNote error={error} /> : null
+  const linked = info.token_saved || info.account_connected
+  // Connecting the GitHub account is the normal way; a pasted token only where this server can't connect accounts.
+  const needsToken = !linked && !info.connect_available
+  const ready = linked || (needsToken && token.trim().length >= 20)
   const changes = info.changes.map(changeName)
   const pr = info.pull_request
   return (
@@ -60,7 +65,16 @@ export function SendToGitHub({ projectId, refreshKey }) {
           <ul className="ticks">{changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
         </>
       )}
-      {info.can_send && !info.token_saved && (
+      {info.can_send && !linked && info.connect_available && (
+        <div className="token-box">
+          <p>Connect your GitHub account once, so changes can be sent from here.</p>
+          <div><ConnectButton /></div>
+        </div>
+      )}
+      {info.can_send && info.account_connected && !info.token_saved && (
+        <p className="muted small"><Icon name="check" size={12} /> Connected to GitHub as <strong>{info.account_login}</strong>.</p>
+      )}
+      {info.can_send && needsToken && (
         <div className="token-box">
           <label htmlFor="gh-token">GitHub token that can write to this repository</label>
           <input id="gh-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_…" />
@@ -75,7 +89,7 @@ export function SendToGitHub({ projectId, refreshKey }) {
       )}
       {info.can_send && !asking && (
         <div className="row end">
-          <button className="primary" disabled={busy || (!info.token_saved && token.trim().length < 20)} onClick={() => setAsking(true)}>
+          <button className="primary" disabled={busy || !ready} onClick={() => setAsking(true)}>
             <Icon name="branch" size={14} />Send to GitHub</button>
         </div>
       )}

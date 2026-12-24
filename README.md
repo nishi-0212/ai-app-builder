@@ -302,6 +302,22 @@ Then a new account gets a "Confirm your email" link and can sign in only after o
 works for 60 minutes. The answers never reveal whether an email has an account. Without these settings, sign-up
 works as before, with no email step. Accounts that existed before this was added count as confirmed.
 
+### Connect GitHub
+
+People connect their own GitHub account (Settings → GitHub, or the button in "Send your changes to GitHub"). Then
+they can open their private projects and send the AI's changes to GitHub, always as a new branch with a pull
+request, after they confirm. Set it up once:
+
+1. On GitHub: Settings → Developer settings → OAuth Apps → New OAuth App.
+2. Homepage URL: your app's address, e.g. `https://ai-app-builder.onrender.com`.
+   Authorization callback URL: the same address followed by `/api/github/oauth/callback`.
+3. Register it, then "Generate a new client secret".
+4. Set `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET` (on Render: the service's Environment page).
+
+The access token is stored encrypted with the person's account and is never shown, logged or given to the AI.
+"Disconnect GitHub" deletes it and withdraws the permission on GitHub. Without these settings, the button is
+hidden and a personal access token can be pasted instead.
+
 ### Demo mode
 
 With `DEMO_AUTO_LOGIN=true`, the app uses a built-in demo user with no sign-in. This works on your own computer only.

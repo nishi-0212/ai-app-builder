@@ -144,9 +144,23 @@ class SendChangesOut(PullRequestOut):
     commits: int
 
 
+class GitHubAccountOut(BaseModel):
+    available: bool  # "Connect GitHub" is set up on this server
+    connected: bool
+    login: str | None = None
+    connected_at: datetime | None = None
+
+
+class ConnectStartOut(BaseModel):
+    url: str  # GitHub's "Authorize" page
+
+
 class SendStatusOut(BaseModel):
     changes: list[str]  # what would be sent, oldest first
     token_saved: bool
+    account_connected: bool = False  # the person's GitHub account is connected (used when no token is saved)
+    account_login: str | None = None
+    connect_available: bool = False
     can_send: bool
     reason: str | None = None
     pull_request: PullRequestOut | None = None

@@ -22,7 +22,7 @@ from sqlalchemy import select
 from app.core.config import Settings
 from app.core.credentials import CredentialError, TokenCipher
 from app.core.exceptions import AIResponseError, AIUnavailableError, BadRequestError, ConflictError, UsageLimitExceededError
-from app.core.logging import redact
+from app.core.plain_errors import SOMETHING_WENT_WRONG, git_problem
 from app.database.connection import Database
 from app.models._common import utcnow
 from app.models.project import Project
@@ -73,7 +73,7 @@ class GitHubService:
         self.git = RepositoryManager(settings.data_dir)
 
     # ================================================================ request side
-    async def check_repository(self, body: GitHubConnectIn) -> None:
+    async def check_repository(self, body: GitHubConnectIn, *, fallback_token: str | None = None) -> None:
         """Ask GitHub whether the repository exists *before* a project is created.
 
         A wrong link is reported on the form instead of becoming a failed project. SSH links are
@@ -88,7 +88,7 @@ class GitHubService:
         if ref.protocol == "ssh":
             return
         try:
-            await self.api.repository(ref, token)
+            await self.api.repository(ref, token or fallback_token)
         except RepositoryAccessError as exc:
             raise BadRequestError(str(exc), details={"field": "repository_url", "reason": "repository_not_found"}) from exc
 
@@ -237,6 +237,9 @@ class GitHubService:
             raise
         except (GitOperationError, RepositoryAccessError, UnsafePathError) as exc:
             message = getattr(exc, "message", str(exc))
+            if isinstance(exc, GitOperationError):
+                logger.warning("GitHub job for project %s: %s", project_id, message)
+                message = git_problem(exc)
             if cleanup_clone:
                 self._remove_partial_clone(project_id)
             self._set(project_id, status="failed", last_error=message)
@@ -248,7 +251,7 @@ class GitHubService:
             raise
         except Exception as exc:
             logger.exception("GitHub job for project %s crashed", project_id)
-            message = redact(f"Internal error: {type(exc).__name__}: {exc}")
+            message = SOMETHING_WENT_WRONG
             self._set(project_id, status="failed", last_error=message)
             raise JobFailed(message) from None
 

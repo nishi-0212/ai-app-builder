@@ -40,6 +40,7 @@ from app.core.exceptions import (
     UsageLimitExceededError,
 )
 from app.core.logging import redact
+from app.core.plain_errors import SOMETHING_WENT_WRONG, ai_problem
 from app.database.connection import Database
 from app.models._common import utcnow
 from app.models.conversation import Conversation
@@ -97,14 +98,11 @@ TESTS_NOTE = ("Tests were identified but not run. Run them with POST /api/projec
 
 
 def ai_failure_message(exc: AIUnavailableError | AIResponseError) -> str:
-    """The error plus a short reason per provider/model tried (no secrets: messages are already scrubbed)."""
+    """In plain words for the person; what each AI service answered goes to the server log."""
     attempts = (exc.details or {}).get("attempts") or []
-    reasons = []
-    for a in attempts[:6]:
-        where = a.get("provider", "?") + (f"/{a['model']}" if a.get("model") else "")
-        reasons.append(f"{where}: {a.get('error_kind', 'error')}")
-    text = exc.message + (f" ({'; '.join(reasons)})" if reasons else "")
-    return text + ". Nothing in the project was changed; try again later or check GET /api/ai/status."
+    reasons = [f"{a.get('provider', '?')}/{a.get('model') or '-'}: {a.get('error_kind', 'error')}" for a in attempts[:8]]
+    logger.warning("Change request failed: %s (%s)", exc.message, "; ".join(reasons) or "no attempts")
+    return ai_problem(exc) + " Nothing in your project was changed."
 
 
 def _sha1(data: bytes) -> str:
@@ -255,7 +253,7 @@ class ModificationService:
             raise
         except Exception as exc:
             logger.exception("Modification %s crashed", modification_id)
-            self._fail(modification_id, redact(f"Internal error: {type(exc).__name__}: {exc}"))
+            self._fail(modification_id, SOMETHING_WENT_WRONG + " Nothing in your project was changed.")
         finally:
             end_job_deadline(deadline)
         raise AssertionError("unreachable")
@@ -558,14 +556,16 @@ class ModificationService:
             restore_errors = self._restore(root, written)
             self.workspace.unstage(root, paths)
             detail = getattr(exc, "message", None) or str(exc)
+            logger.warning("Applying change %s failed: %s", modification_id, redact(detail))
             if restore_errors:
                 self._update(modification_id, approval_status="failed",
                              error=f"Applying failed ({detail}) and restoring failed for: {', '.join(restore_errors)}")
                 raise ConflictError(f"Applying failed and some files could not be restored: {restore_errors}. "
                                     f"Checkpoint: {head.commit}") from None
             self._update(modification_id, approval_status="pending",
-                         error=f"Applying failed and every file was restored: {redact(detail)}")
-            raise ConflictError(f"Applying failed; every file was restored to its previous state: {redact(detail)}") from None
+                         error="Applying the change failed, so every file was put back as it was. Please try again.")
+            raise ConflictError("Applying the change failed, so every file was put back as it was. "
+                                "Please try again.") from None
 
         self._update(modification_id, approval_status="applied", applied_commit=commit, applied_at=utcnow(), error=None)
         index = self._reindex(project)
@@ -671,8 +671,10 @@ class ModificationService:
                 except Exception:  # noqa: BLE001
                     logger.exception("Could not re-apply %s after a failed revert", e["path"])
             self.workspace.unstage(root, paths)
-            raise ConflictError(f"Revert failed; the files were left as they were: "
-                                f"{redact(getattr(exc, 'message', None) or str(exc))}") from None
+            logger.warning("Undoing change %s failed: %s", modification_id,
+                           redact(getattr(exc, "message", None) or str(exc)))
+            raise ConflictError("The change could not be undone, so the files were left as they were. "
+                                "Please try again.") from None
         self._update(modification_id, approval_status="reverted", revert_commit=commit, reverted_at=utcnow())
         self._reindex(project)
         return {"commit": commit}

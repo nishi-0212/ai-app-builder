@@ -44,11 +44,8 @@ class TokenOut(BaseModel):
 
 class ProviderProblem(BaseModel):
     reason: str  # in plain words
-    kind: str | None
     count: int
-    model: str | None
     last_at: datetime
-    message: str | None  # the service's own latest message for this reason (keys and account ids hidden)
 
 
 class ProviderUsage(BaseModel):

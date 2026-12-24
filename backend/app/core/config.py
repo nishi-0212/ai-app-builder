@@ -220,6 +220,13 @@ class Settings(BaseSettings):
     github_ai_summary: bool = True
     # Fernet key for saved GitHub tokens. Generated into data/.credential_key in development.
     credential_encryption_key: SecretStr | None = None
+    # "Connect GitHub": a GitHub OAuth App (github.com → Settings → Developer settings → OAuth Apps) whose
+    # callback URL is <this app's address>/api/github/oauth/callback. Without both values the button is hidden.
+    github_oauth_client_id: str = ""
+    github_oauth_client_secret: SecretStr | None = None
+    github_oauth_base_url: str = "https://github.com"
+    # "repo": read and write the person's repositories, private ones included (needed to push changes)
+    github_oauth_scope: str = "repo"
     job_event_poll_seconds: float = 0.5
 
     # ---- code modification (Phase 4) ------------------------------------------------
@@ -357,12 +364,17 @@ class Settings(BaseSettings):
     def execution_dir(self) -> Path:
         return self.workspaces_dir / "execution"
 
+    @property
+    def github_oauth_enabled(self) -> bool:
+        return bool(self.github_oauth_client_id and self.github_oauth_client_secret
+                    and self.github_oauth_client_secret.get_secret_value())
+
     def secret_values(self) -> list[str]:
         """Every configured secret, used by the log redaction filter."""
         secrets = [
             self.gemini_api_key, self.groq_api_key, self.openrouter_api_key, self.together_api_key, self.nvidia_api_key,
             self.localai_api_key, self.jwt_secret_key, self.brevo_api_key,
-            self.credential_encryption_key,
+            self.credential_encryption_key, self.github_oauth_client_secret,
         ]
         return [s.get_secret_value() for s in secrets if s is not None and s.get_secret_value()]
 

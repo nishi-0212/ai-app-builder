@@ -294,7 +294,7 @@ def test_wrong_link_is_refused_on_the_form_without_creating_a_project(env: Env) 
                                headers=env.headers)
     assert response.status_code == 400
     error = response.json()["error"]
-    assert "acme/shop was not found" in error["message"] and "token" in error["message"].lower()
+    assert "acme/shop was not found" in error["message"] and "connect your github account" in error["message"].lower()
     assert error["details"]["field"] == "repository_url"
     assert env.get("/api/projects").json() == []
 

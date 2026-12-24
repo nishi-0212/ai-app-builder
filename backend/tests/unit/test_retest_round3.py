@@ -87,7 +87,7 @@ def test_a_slow_change_request_stops_at_the_limit_and_changes_nothing(env: Env) 
     mod, job = env.propose()
     assert job["status"] == "failed" and mod["approval_status"] == "failed"
     assert "1.5-second limit, so it was stopped" in job["error"]
-    assert "Nothing in the project was changed" in job["error"]
+    assert "Nothing in your project was changed" in job["error"]
     assert [c[0] for c in env.script.calls] in ([], ["plan"])  # no file was edited after the limit
     assert env.read("app/store.py") == STORE
 
@@ -186,10 +186,10 @@ def test_usage_page_lists_why_requests_failed(client: TestClient) -> None:
     out = client.get("/api/users/usage", headers=headers).json()
     by = {p["provider"]: p for p in out["by_provider"]}
     gemini = by["gemini"]["problems"]
-    assert [(p["count"], p["kind"]) for p in gemini] == [(3, "quota_exhausted"), (1, "server")]
-    assert gemini[0]["reason"].startswith("Its free requests") and "exceeded your current quota" in gemini[0]["message"]
-    groq = by["groq"]["problems"]
-    assert groq[0]["reason"].startswith("The request was too big") and "org_01" not in groq[0]["message"]
+    assert [p["count"] for p in gemini] == [3, 1]
+    assert gemini[0]["reason"].startswith("Its free requests") and gemini[1]["reason"].startswith("It was overloaded")
+    assert by["groq"]["problems"][0]["reason"].startswith("The request was too big")
+    assert "exceeded your current quota" not in str(out) and "org_01" not in str(out)  # the services' own (technical) words are not shown
 
 
 # ------------------------------------------------------------------ 3. too-big plans are narrowed, not refused
