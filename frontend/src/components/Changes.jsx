@@ -148,8 +148,11 @@ export function Review({ projectId, modId, onChanged, compact = false }) {
                 <strong>{f.path}</strong>
                 <span className="muted small">{f.action === 'create' ? 'new file' : f.action === 'delete' ? 'removed' : `${f.additions} lines added, ${f.deletions} removed`}</span>
               </div>
-              {f.description && <p className="muted small indent">{f.description}</p>}
-              <Details summary="Show the code changes"><DiffView diff={f.diff} /></Details>
+              {/* the technical notes stay with the code; the summary above is in plain words */}
+              <Details summary="Show the code changes">
+                {f.description && <p className="muted small">{f.description}</p>}
+                <DiffView diff={f.diff} />
+              </Details>
             </li>
           ))}
         </ul>

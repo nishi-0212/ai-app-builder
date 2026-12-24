@@ -8,9 +8,11 @@ import { ToastProvider } from '../components/feedback.jsx'
 import Home from '../pages/Home.jsx'
 import { BuildBox } from '../pages/Build.jsx'
 import { DeleteDialog } from '../pages/Project.jsx'
-import { TestResult } from '../components/Testing.jsx'
+import { TestResult, TestTab } from '../components/Testing.jsx'
 import { ChangeTab, Review } from '../components/Changes.jsx'
-import Settings from '../pages/Settings.jsx'
+import Settings, { Problems } from '../pages/Settings.jsx'
+import { Choices } from '../pages/Project.jsx'
+import { QualityNotes, plainIssue } from '../components/QualityNotes.jsx'
 import { SendToGitHub, changeName } from '../components/SendToGitHub.jsx'
 import Login from '../pages/Login.jsx'
 import { fakeApi } from './fakeApi.js'
@@ -348,6 +350,7 @@ describe('send to github', () => {
     const sendButton = screen.getByRole('button', { name: 'Send to GitHub' })
     expect(sendButton).toBeDisabled() // a token is needed first
     await userEvent.type(screen.getByLabelText(/GitHub token/), 'github_pat_' + 'x'.repeat(30))
+    expect(screen.getByLabelText(/Remember it/)).not.toBeChecked() // keeping the token is opt-in
     await userEvent.click(sendButton)
     expect(calls.some((c) => c.method === 'POST')).toBe(false) // asks first
     await userEvent.click(screen.getByRole('button', { name: 'Yes, send' }))
@@ -355,7 +358,62 @@ describe('send to github', () => {
     expect(live).toHaveAttribute('href', 'https://shop-pr-7.onrender.com')
     expect(live).toHaveAttribute('rel', 'noopener noreferrer')
     const sent = calls.find((c) => c.method === 'POST').body
-    expect(sent).toEqual({ confirm: true, token: 'github_pat_' + 'x'.repeat(30), save_token: true })
+    expect(sent).toEqual({ confirm: true, token: 'github_pat_' + 'x'.repeat(30), save_token: false })
     expect(screen.getByRole('link', { name: /Pull request #7/ })).toHaveAttribute('href', 'https://github.com/acme/shop/pull/7')
+  })
+})
+
+describe('third retest', () => {
+  it('"Test it" says at once that another app is running, like the Overview', async () => {
+    const env = { backend: { selected: 'host' }, components: [{ path: '', stack: 'python', installed: null, install_required_for: ['run'],
+      commands: [{ key: 'web', kind: 'run', label: 'uvicorn web', server: true, accepts_args: false }] }] }
+    const calls = fakeApi({
+      'GET /api/projects/4/environment': env,
+      'GET /api/projects/4/status': {},
+      'POST /api/projects/4/install': { status: 409, body: { error: { message: 'BillEasy is running. Stop it to start this one.',
+        details: { reason: 'app_running', project_id: 2, project_name: 'BillEasy', execution_id: 31 } } } },
+    })
+    wrap(<TestTab projectId={4} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Start the app/ }))
+    expect(await screen.findByText(/is running. Stop it to start this one./)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop BillEasy and start this one' })).toBeInTheDocument()
+    const sent = calls.find((c) => c.path === '/api/projects/4/install').body
+    expect(sent.then_run).toEqual({ command: 'web', args: [] }) // the server checks the app slot before the setup
+  })
+  it('explains quality warnings in plain words', () => {
+    expect(plainIssue({ message: "'requests' is only available as an indirect dependency; declare it explicitly" }))
+      .toMatch(/only there because another library brings it along/)
+    expect(plainIssue({ message: 'style.css styles classes that no page or script uses: card' })).toMatch(/Harmless/)
+    expect(plainIssue({ message: 'Something new' })).toBe('Something new')
+    render(<QualityNotes validation={{ status: 'passed_with_warnings', issues: [
+      { severity: 'warning', check: 'security', file: 'app.py', line: 3, message: 'Possible hardcoded secret; read it from an environment variable' }] }} />)
+    expect(screen.getByText(/check passed, but it noticed one thing worth knowing/)).toBeInTheDocument()
+    expect(screen.getByText(/A password or key seems to be written in the code/)).toBeInTheDocument()
+    expect(screen.getByText(/Safety · app.py, line 3/)).toBeInTheDocument()
+  })
+  it('shows the choices the AI made for a vague request', () => {
+    render(<Choices questions={[
+      { index: 0, question: 'What kind of shop?', assumed_default: 'A small online bakery', answer: null },
+      { index: 1, question: 'Payments?', assumed_default: 'No payments', answer: 'Cash only' }]} />)
+    expect(screen.getByText('Choices the AI made for you')).toBeInTheDocument()
+    expect(screen.getByText('A small online bakery')).toBeInTheDocument()
+    expect(screen.queryByText('No payments')).toBeNull() // answered by the person: not an AI choice
+  })
+  it('lists why requests to each AI service failed', () => {
+    render(<Problems providers={[{ provider: 'gemini', requests: 7, failed: 7, problems: [
+      { reason: 'Its free requests for today (or this hour) are used up.', count: 5, last_at: '2026-12-24T10:00:00Z', message: 'You exceeded your current quota' }] },
+    { provider: 'together', requests: 26, failed: 0, problems: [] }]} />)
+    expect(screen.getByText('Why some requests failed')).toBeInTheDocument()
+    expect(screen.getByText(/Its free requests for today/)).toBeInTheDocument()
+    expect(screen.getByText('You exceeded your current quota')).toBeInTheDocument()
+    expect(screen.queryByText('together')).toBeNull()
+  })
+  it('keeps the technical notes with the code changes', async () => {
+    fakeApi({ 'GET /api/projects/1/changes/6': { id: 6, prompt: 'make it faster', approval_status: 'pending', options: {}, requires: [],
+      summary: 'The list no longer flickers when you type.',
+      files: [{ path: 'src/List.jsx', action: 'modify', additions: 2, deletions: 1, diff: '+x', description: 'Wrap rows in memo; fix useEffect deps' }] } })
+    wrap(<Review projectId={1} modId={6} />)
+    expect(await screen.findByText('The list no longer flickers when you type.')).toBeInTheDocument()
+    expect(screen.getByText(/Wrap rows in memo/).closest('details')).not.toBeNull()
   })
 })

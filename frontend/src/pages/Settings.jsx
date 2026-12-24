@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useParams } from 'react-router-dom'
 import { api, isDemoSession } from '../api.js'
-import { ErrorNote, Note, Spinner } from '../components/ui.jsx'
+import { Details, ErrorNote, Note, Spinner, when } from '../components/ui.jsx'
 import { useToast } from '../components/feedback.jsx'
 import { Icon } from '../components/icons.jsx'
 import * as bridge from '../localBridge.js'
@@ -311,9 +311,36 @@ function Usage() {
             ))}
           </ul>
         )}
+        <Problems providers={providers} />
         <p className="muted small">Limits keep usage within the free tiers. They reset every day.</p>
       </div>
     </>
+  )
+}
+
+// Why requests to each AI service failed, in plain words, with the service's own words underneath.
+// A service that keeps failing is skipped for a while automatically.
+export function Problems({ providers }) {
+  const failing = providers.filter((p) => p.problems?.length > 0)
+  if (failing.length === 0) return null
+  return (
+    <div className="problems">
+      <h3>Why some requests failed</h3>
+      {failing.map((p) => (
+        <div key={p.provider}>
+          <strong>{p.provider}</strong>
+          <ul>
+            {p.problems.map((x) => (
+              <li key={x.reason}>
+                {x.reason} <span className="muted small">({x.count}×, last {when(x.last_at)})</span>
+                {x.message && <Details summary="What the service said"><code className="wrap">{x.message}</code></Details>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <p className="muted small">A service that fails several times in a row is skipped for a while, and the next one is used.</p>
+    </div>
   )
 }
 

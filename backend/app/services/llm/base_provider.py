@@ -10,6 +10,7 @@ provider down, or fall through to the next one.
 from __future__ import annotations
 
 import json
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
@@ -36,6 +37,30 @@ class ErrorKind(StrEnum):
     MODEL_NOT_FOUND = "model_not_found"
     INVALID_RESPONSE = "invalid_response"
     BUDGET_EXCEEDED = "budget_exceeded"  # application budget, not the provider's
+
+
+# Account, organization and user ids that services put in their error messages: not secret, but not ours to show.
+_ACCOUNT_IDS = re.compile(r"\b(?:org|user|acct|account)_[A-Za-z0-9]{8,}\b|"
+                          r"(?<=account )['`\"]?[A-Za-z0-9_\-]{16,}['`\"]?", re.IGNORECASE)
+
+
+def hide_account_ids(text: str) -> str:
+    return _ACCOUNT_IDS.sub("[id hidden]", text)
+
+
+def _inner_message(raw: Any) -> str:
+    """The readable part of an error a service passed along (text, or JSON with a message/detail)."""
+    text = str(raw)
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return text
+    if isinstance(data, dict):
+        err = data.get("error")
+        found = (err.get("message") if isinstance(err, dict) else err) or data.get("detail") or data.get("message")
+        if found:
+            return str(found)
+    return text
 
 
 RETRYABLE_KINDS = {ErrorKind.TIMEOUT, ErrorKind.CONNECTION, ErrorKind.SERVER, ErrorKind.INVALID_RESPONSE}
@@ -179,7 +204,7 @@ class BaseProvider(ABC):
             self._client = None
 
     def _clean(self, text: str, limit: int = 500) -> str:
-        return redact(text, self._secrets())[:limit]
+        return hide_account_ids(redact(text, self._secrets()))[:limit]
 
     def _require_configured(self) -> None:
         if not self.enabled:
@@ -236,6 +261,11 @@ class BaseProvider(ABC):
                 # e.g. Groq: "Invalid API Key" + code "expired_api_key" tells the user what to fix.
                 if isinstance(code, str) and code.lower() not in message.lower():
                     message = f"{message} ({code})"
+                # OpenRouter: "Provider returned error" + the real reason from the service it used, in metadata.
+                meta = err.get("metadata")
+                if isinstance(meta, dict) and meta.get("raw"):
+                    who = meta.get("provider_name")
+                    message = f"{message}: {(str(who) + ': ') if who else ''}{_inner_message(meta['raw'])}"
                 return message
             if isinstance(err, str):
                 return err

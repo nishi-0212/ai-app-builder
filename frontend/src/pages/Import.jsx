@@ -33,7 +33,7 @@ export function ImportBox() {
         <button className="primary" disabled={busy || !url.trim()}>{busy ? 'Opening…' : 'Open project'}</button>
       </div>
       <p className="muted small">Example: <button type="button" className="link" onClick={() => setUrl('https://github.com/expressjs/cors')}>github.com/expressjs/cors</button>.
-        {' '}Your copy stays in this app; nothing is ever sent back to GitHub.{' '}
+        {' '}Your copy stays in this app. Nothing is sent to GitHub unless you approve a pull request.{' '}
         <button type="button" className="link" onClick={() => setMore(!more)} aria-expanded={more}>{more ? 'Fewer options' : 'Private project or another branch?'}</button></p>
       {more && (
         <div className="options">

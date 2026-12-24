@@ -5,6 +5,7 @@ import { CodeBrowser, ErrorNote, Note, Progress, RichText, Spinner, StatusChip, 
 import { ChangeTab, HistoryTab } from '../components/Changes.jsx'
 import { TestTab } from '../components/Testing.jsx'
 import { ExploreApp } from '../components/Explore.jsx'
+import { QualityNotes } from '../components/QualityNotes.jsx'
 import { BusyBanner } from '../components/Busy.jsx'
 import { ReadmeCard } from '../components/Markdown.jsx'
 import { Modal, useToast } from '../components/feedback.jsx'
@@ -193,6 +194,7 @@ function AppOverview({ project, gen, onJob }) {
               <ul className={project.status === 'ready' ? 'ticks' : 'ticks planned'}>{req.functional_requirements.map((r, i) => <li key={i}><RichText text={typeof r === 'string' ? r : r.description || r.title} /></li>)}</ul>
             </>
           )}
+          {project.status !== 'needs_input' && <Choices questions={gen.questions} />}
         </div>
         <div className="card">
           <h3>At a glance</h3>
@@ -201,6 +203,7 @@ function AppOverview({ project, gen, onJob }) {
             {builtWith.length > 0 && <><dt>Built with</dt><dd>{builtWith.map((b) => <span key={b} className="pill static">{b}</span>)}</dd></>}
             <dt>Quality check</dt><dd>{gen.validation?.status === 'passed' ? 'Passed' : gen.validation?.status === 'failed' ? 'Problems found' : gen.validation ? 'Passed with warnings' : '-'}</dd>
           </dl>
+          <QualityNotes validation={gen.validation} />
           {project.status === 'ready' && (
             <div className="stack">
               <Link className="button primary" to={`/projects/${project.id}/test`}><Icon name="play" size={13} />Test it</Link>
@@ -211,6 +214,21 @@ function AppOverview({ project, gen, onJob }) {
       </div>
       {project.status === 'ready' && <ReadmeCard projectId={project.id} refreshKey={project.updated_at} />}
       <p className="muted small">Your request: “{gen.prompt}”</p>
+    </>
+  )
+}
+
+// What the AI decided by itself because the request didn't say (e.g. a short or vague request).
+export function Choices({ questions }) {
+  const made = (questions || []).filter((q) => !q.answer && q.assumed_default)
+  if (made.length === 0) return null
+  return (
+    <>
+      <h3>Choices the AI made for you</h3>
+      <p className="muted small">Your request didn't say, so the AI decided these. Ask for a change if you want something different.</p>
+      <ul className="choices-made">
+        {made.map((q) => <li key={q.index}><span className="muted">{q.question}</span> <strong>{q.assumed_default}</strong></li>)}
+      </ul>
     </>
   )
 }

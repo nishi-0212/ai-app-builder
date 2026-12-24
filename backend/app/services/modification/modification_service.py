@@ -13,7 +13,8 @@ Apply (``POST /changes/apply``, the user's approval), synchronous:
   -> re-index. Any failure restores every file it had written.
 
 Revert: restore the exact pre-change bytes and commit that as a new local commit.
-Nothing is ever pushed.
+Nothing is pushed here: sending applied changes to GitHub as a pull request is a separate step that the user
+confirms (services/github/change_sender.py).
 """
 
 from __future__ import annotations
@@ -56,10 +57,25 @@ from app.services.generation.prompt_analyzer import normalize_prompt
 from app.services.github.repository_manager import GitOperationError, RepositoryManager
 from app.services.jobs.job_store import INTERRUPTED_MESSAGE, JobStore
 from app.services.jobs.runner import JobCancelled, JobContext, JobFailed, JobRunner
-from app.services.llm.provider_manager import AIContext, ProviderManager
+from app.services.llm.provider_manager import (
+    AIContext,
+    ProviderManager,
+    end_job_deadline,
+    job_out_of_time,
+    start_job_deadline,
+)
 from app.services.llm.selection import context_for_user
 from app.services.llm.usage_tracker import start_of_utc_day
-from app.services.modification.change_planner import PlanningError, finalize_plan, project_brief, request_plan
+from app.services.modification.change_planner import (
+    PlanningError,
+    PlanTooBig,
+    finalize_plan,
+    looks_technical,
+    narrow_plan,
+    plain_summary,
+    project_brief,
+    request_plan,
+)
 from app.services.modification.change_validator import problems_by_file, validate_changes
 from app.services.modification.diff_manager import change_flags, diff_stats, unified_diff
 from app.services.modification.patch_generator import (
@@ -224,6 +240,8 @@ class ModificationService:
         raise JobFailed(message, result={"modification_id": modification_id, "status": "failed"})
 
     async def run(self, modification_id: int, job: JobContext) -> dict[str, Any]:
+        # One time limit for the whole request (every AI call), counted from now: time in the queue is not counted.
+        deadline = start_job_deadline(self.settings.ai_job_deadline_seconds)
         try:
             return await self._run(modification_id, job)
         except (asyncio.CancelledError, JobCancelled):
@@ -238,6 +256,8 @@ class ModificationService:
         except Exception as exc:
             logger.exception("Modification %s crashed", modification_id)
             self._fail(modification_id, redact(f"Internal error: {type(exc).__name__}: {exc}"))
+        finally:
+            end_job_deadline(deadline)
         raise AssertionError("unreachable")
 
     async def _run(self, modification_id: int, job: JobContext) -> dict[str, Any]:
@@ -296,11 +316,23 @@ class ModificationService:
             self.ai, ctx, prompt=mod.prompt, brief=project_brief(index.summary), repo_map=repo_map,
             contents=candidate_texts, read_file=texts.get, budget_chars=s.modification_context_chars,
             on_shrink=lambda chars: job.log(f"The AI providers refused the request as too large; retrying with "
-                                            f"{chars} characters of code context", level="warning"))
+                                            f"{chars} characters of code context", level="warning"),
+            max_files=s.modification_max_files)
         existing = {f.path: {"category": f.category, "size": f.size, "text": texts.get(f.path)} for f in index.files}
-        final = finalize_plan(out.data, existing=existing, max_files=s.modification_max_files,
-                              max_file_bytes=s.analysis_max_file_bytes)
+        try:
+            final = finalize_plan(out.data, existing=existing, max_files=s.modification_max_files,
+                                  max_file_bytes=s.analysis_max_file_bytes)
+        except PlanTooBig as big:  # re-plan with only the most important files instead of failing
+            job.log(f"The plan touched {big.count} files (the limit is {big.limit}); asking the AI to keep only the "
+                    "most important ones", level="warning")
+            out = await narrow_plan(self.ai, ctx, prompt=mod.prompt, plan=out.data, limit=big.limit)
+            final = finalize_plan(out.data, existing=existing, max_files=s.modification_max_files,
+                                  max_file_bytes=s.analysis_max_file_bytes, trim=True)
+            warnings.append(f"The first plan changed {big.count} files; it was narrowed to the {len(final.changes)} "
+                            "that matter most. Ask again for the rest.")
         warnings += final.warnings
+        if looks_technical(out.data.summary):  # the summary is for the person, the details are in the code view
+            out.data.summary = await plain_summary(self.ai, ctx, prompt=mod.prompt, summary=out.data.summary)
         plan = out.data.model_dump() | {"changes": [c.model_dump() for c in final.changes],
                                         "provider": out.result.provider, "model": out.result.model,
                                         "planning_rounds": rounds}
@@ -383,7 +415,7 @@ class ModificationService:
         job.progress(78, "Validating the proposed changes")
         report = await asyncio.to_thread(validate_changes, index, originals, proposed)
         attempts = 0
-        while not report["passed"] and attempts < s.max_correction_attempts:
+        while not report["passed"] and attempts < s.max_correction_attempts and not job_out_of_time():
             fixable = {p: probs for p, probs in problems_by_file(report).items() if proposed.get(p) is not None}
             if not fixable:
                 break
@@ -401,7 +433,15 @@ class ModificationService:
                     proposed[path] = related[path] = result.content
                 except PatchGenerationError as exc:
                     job.log(f"Correction of {path} failed: {exc}", level="warning")
+                except AIUnavailableError:
+                    if not job_out_of_time():
+                        raise
+                    # Out of time: keep the change as it is (the check result below says what is still wrong).
+                    break
             report = await asyncio.to_thread(validate_changes, index, originals, proposed)
+        if not report["passed"] and job_out_of_time():
+            job.log("The time limit was reached; the remaining corrections were skipped", level="warning")
+            warnings.append("The time limit was reached before every problem could be corrected")
         job.log("Validation passed" if report["passed"] else
                 f"Validation found {len(report['errors'])} error(s) the corrections did not resolve",
                 level="info" if report["passed"] else "warning")

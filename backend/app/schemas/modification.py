@@ -20,7 +20,9 @@ class ModificationPlan(BaseModel):
     is_code_change_request: bool = Field(
         description="false if the request is not a change to this codebase (then explain in rejection_reason)")
     rejection_reason: str | None = None
-    summary: str = Field(default="", description="One or two sentences for the user")
+    summary: str = Field(default="", description=(
+        "One or two plain sentences for someone who does not program: what they will see or what will work "
+        "differently. No code names, file names or programming words (put those in approach)"))
     approach: str = Field(default="", description="How the change fits the existing architecture")
     conventions: list[str] = Field(default_factory=list, max_length=12,
                                    description="Existing patterns/naming the change must follow")

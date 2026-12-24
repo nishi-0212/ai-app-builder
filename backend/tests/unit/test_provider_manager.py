@@ -61,8 +61,11 @@ async def test_retries_are_bounded_then_falls_back(manager, fake_ai, settings):
     fake_ai.queue("gemini", *[error_response(500, "down")] * 20)
     result = await manager.complete(REQ)
     assert result.provider == "groq"
-    # 2 free gemini models in the fake, each tried (1 + max_retries) times, never more
-    assert len(fake_ai.completion_requests("gemini")) == 2 * (settings.ai_max_retries + 1)
+    # 2 free gemini models in the fake, each tried (1 + max_retries) times, never more; and a service that failed
+    # ai_provider_failures_in_a_row_before_pause times in a row is skipped before that
+    assert len(fake_ai.completion_requests("gemini")) == min(2 * (settings.ai_max_retries + 1),
+                                                             settings.ai_provider_failures_in_a_row_before_pause)
+    assert "in a row" in manager._cooldown_reason["gemini"]
 
 
 async def test_overloaded_model_switches_to_next_model_without_waiting(manager, fake_ai, db):

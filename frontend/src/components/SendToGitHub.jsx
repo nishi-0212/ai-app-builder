@@ -17,7 +17,7 @@ export const changeName = (subject) => subject
 export function SendToGitHub({ projectId, refreshKey }) {
   const [info, setInfo] = useState(null)
   const [token, setToken] = useState('')
-  const [remember, setRemember] = useState(true)
+  const [remember, setRemember] = useState(false) // keeping the token on the server is opt-in
   const [asking, setAsking] = useState(false) // the "are you sure" step
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)

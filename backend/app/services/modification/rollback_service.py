@@ -4,7 +4,7 @@ All commands go through ``RepositoryManager.run_git`` (sanitised environment, ha
 config), plus: hooks disabled (``core.hooksPath`` points at an empty folder, so repository
 or global hooks never run), no commit signing, a fixed author. Commits include ONLY the
 files of the modification (``git commit --only -- <paths>``), so anything else the user has
-staged or changed is left alone. Nothing is ever pushed.
+staged or changed is left alone. Nothing is pushed here.
 """
 
 from __future__ import annotations

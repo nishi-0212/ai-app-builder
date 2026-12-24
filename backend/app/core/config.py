@@ -94,6 +94,9 @@ class Settings(BaseSettings):
     # When this many different models of one service fail within two minutes, the whole service is skipped.
     ai_provider_failures_before_pause: int = Field(default=3, ge=2)
     ai_provider_pause_seconds: float = 600.0
+    # A service whose requests failed this many times in a row (any reason but "request too large") is skipped
+    # for ai_provider_pause_seconds; one that refuses our key is skipped for ai_quota_cooldown_seconds.
+    ai_provider_failures_in_a_row_before_pause: int = Field(default=4, ge=2)
     ai_remember_cooldowns: bool = True  # long pauses survive a restart (saved in the data folder)
     ai_quota_cooldown_seconds: float = 3600.0
     # A model that answered "overloaded" (503) or timed out is skipped for this long.
@@ -101,6 +104,8 @@ class Settings(BaseSettings):
     ai_timeout_cooldown_seconds: float = 600.0  # a model that did not answer in time (it would cost every request)
     # One AI request (with all its fallbacks) starts no new try after this many seconds. 0: no limit.
     ai_request_deadline_seconds: float = Field(default=240.0, ge=0)
+    # A whole change request (every AI call it makes), counted from when it leaves the queue. 0: no limit.
+    ai_job_deadline_seconds: float = Field(default=240.0, ge=0)
     ai_model_cache_ttl_seconds: int = 600
     # Model families tried first on any service that offers them free (glob patterns, case-insensitive).
     ai_preferred_model_patterns: CsvList = Field(default_factory=lambda: ["*llama-4*", "*llama4*"])

@@ -42,6 +42,15 @@ class TokenOut(BaseModel):
     user: UserOut
 
 
+class ProviderProblem(BaseModel):
+    reason: str  # in plain words
+    kind: str | None
+    count: int
+    model: str | None
+    last_at: datetime
+    message: str | None  # the service's own latest message for this reason (keys and account ids hidden)
+
+
 class ProviderUsage(BaseModel):
     provider: str
     requests: int
@@ -50,6 +59,7 @@ class ProviderUsage(BaseModel):
     input_tokens: int
     output_tokens: int
     requests_today: int
+    problems: list[ProviderProblem] = []
 
 
 class LimitStatus(BaseModel):

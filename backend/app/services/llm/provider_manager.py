@@ -24,6 +24,7 @@ import logging
 import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any, Generic, TypeVar
 
@@ -86,6 +87,32 @@ LONG_COOLDOWN_SECONDS = 600
 SERVICE_TROUBLE_KINDS = {ErrorKind.RATE_LIMITED, ErrorKind.QUOTA_EXHAUSTED, ErrorKind.TIMEOUT, ErrorKind.SERVER,
                          ErrorKind.MODEL_NOT_FOUND}
 FAILURE_WINDOW_SECONDS = 120.0
+# "The request is too big for this service": a smaller request works, so this does not count as the service failing.
+TOO_LARGE_WORDS = ("too large", "too long", "context length", "context_length", "maximum context", "reduce the length",
+                   "too many tokens")
+
+# One time limit for a whole job (e.g. a change request), shared by every AI call it makes: (end, limit seconds).
+# Set by the job itself, so it is local to that job's task and never counts time spent waiting in the queue.
+_job_deadline: ContextVar[tuple[float, float] | None] = ContextVar("ai_job_deadline", default=None)
+
+
+def start_job_deadline(seconds: float):  # noqa: ANN201 - returns the token for end_job_deadline
+    return _job_deadline.set((time.monotonic() + seconds, seconds) if seconds > 0 else None)
+
+
+def end_job_deadline(token) -> None:  # noqa: ANN001
+    _job_deadline.reset(token)
+
+
+def job_time_left() -> float | None:
+    """Seconds left for the current job; None when it has no limit."""
+    deadline = _job_deadline.get()
+    return None if deadline is None else deadline[0] - time.monotonic()
+
+
+def job_out_of_time() -> bool:
+    left = job_time_left()
+    return left is not None and left <= 0
 
 
 @dataclass(frozen=True)
@@ -141,6 +168,7 @@ class ProviderManager:
         self._cooldown_reason: dict[str, str] = {}
         self._health_cache: dict[str, tuple[float, ProviderHealth]] = {}
         self._recent_failures: dict[str, list[tuple[float, str | None]]] = {}  # provider -> (when, model)
+        self._failures_in_a_row: dict[str, int] = {}  # provider -> failed calls since its last success
         # Long pauses (a model's daily quota is used up, ...) are saved, so a restart does not rediscover them by
         # spending more failing requests.
         self._cooldown_file = settings.data_dir / "ai_cooldowns.json" if settings.ai_remember_cooldowns else None
@@ -226,6 +254,18 @@ class ProviderManager:
     def _note_failure(self, name: str, model: str | None, error: ProviderError) -> None:
         """Several models of one service failing one after another (quota, rate limit, overload, timeout): skip the
         whole service for a while instead of trying its next model on every request."""
+        if error.kind == ErrorKind.AUTH and error.status_code == 401:  # a wrong or expired key won't fix itself soon
+            self._set_cooldown(name, self.settings.ai_quota_cooldown_seconds, f"refused our key: {error.message[:120]}")
+            return
+        too_large = error.kind == ErrorKind.BAD_REQUEST and any(w in error.message.lower() for w in TOO_LARGE_WORDS)
+        if error.kind not in (ErrorKind.NOT_CONFIGURED, ErrorKind.BUDGET_EXCEEDED) and not too_large:
+            streak = self._failures_in_a_row.get(name, 0) + 1
+            self._failures_in_a_row[name] = streak
+            if streak >= self.settings.ai_provider_failures_in_a_row_before_pause:
+                self._failures_in_a_row[name] = 0
+                self._set_cooldown(name, self.settings.ai_provider_pause_seconds,
+                                   f"failed {streak} times in a row; last: {error.message[:120]}")
+                return
         if error.kind not in SERVICE_TROUBLE_KINDS:
             return
         now = self._clock()
@@ -245,6 +285,8 @@ class ProviderManager:
         await self.providers[name].aclose()
 
     def clear_cooldown(self, name: str) -> None:
+        self._failures_in_a_row.pop(name, None)
+        self._recent_failures.pop(name, None)
         for key in [k for k in self._cooldown_until if k == name or k.startswith(f"{name}::")]:
             self._cooldown_until.pop(key, None)
             self._cooldown_reason.pop(key, None)
@@ -525,8 +567,12 @@ class ProviderManager:
             raise ProviderError(name, ErrorKind.MODEL_NOT_FOUND, exc.message) from exc
 
     def _unavailable(self, attempts: list[_Attempt], skipped: list[_Attempt], *,
-                     gave_up_after: float | None = None) -> AIUnavailableError:
-        if gave_up_after is not None:
+                     gave_up_after: float | None = None, job_limit: float | None = None) -> AIUnavailableError:
+        if job_limit is not None:
+            span = f"{job_limit / 60:g}-minute" if job_limit >= 60 else f"{job_limit:g}-second"
+            message = (f"This took longer than the {span} limit, so it was stopped "
+                       "(the AI services are slow, busy or out of free requests). Please try again in a few minutes.")
+        elif gave_up_after is not None:
             message = (f"The AI services did not give a usable answer within {gave_up_after:.0f} seconds "
                        "(they are busy or out of free requests). Please try again in a few minutes.")
         elif not attempts and not skipped:
@@ -538,6 +584,7 @@ class ProviderManager:
         return AIUnavailableError(
             message,
             details={
+                **({"reason": "time_limit"} if job_limit is not None else {}),
                 "attempts": [a.as_dict() for a in attempts],
                 "skipped": [s.as_dict() for s in skipped],
                 "hint": "The AI services are busy or out of free requests right now. Try again in a few minutes; "
@@ -556,7 +603,16 @@ class ProviderManager:
         def out_of_time() -> bool:  # one request may still run long; no NEW try starts after the time limit
             return bool(attempts) and deadline > 0 and time.monotonic() - began > deadline
 
+        def time_up() -> AIUnavailableError:  # the whole job's limit (all its AI calls together) is reached
+            logger.warning("AI request (%s) stopped: the job's time limit is reached", ctx.purpose)
+            limit = _job_deadline.get()
+            return self._unavailable(attempts, skipped, job_limit=limit[1] if limit else None)
+
+        if job_out_of_time():
+            raise time_up()
         for name, wanted_model in candidates:
+            if job_out_of_time():
+                raise time_up()
             if out_of_time():
                 logger.warning("AI request (%s) given up after %.0fs and %d failed tries", ctx.purpose,
                                time.monotonic() - began, len(attempts))
@@ -579,10 +635,21 @@ class ProviderManager:
                     if self.cooldown_remaining(name, model) > 0:
                         action = NEXT_MODEL
                         break
+                    if job_out_of_time():
+                        raise time_up()
                     started = time.perf_counter()
                     user_token = current_ai_user.set(ctx.user_id)
+                    left = job_time_left()
                     try:
-                        result = await provider.complete(request, model)
+                        call = provider.complete(request, model)
+                        result = await (call if left is None else asyncio.wait_for(call, left))
+                    except TimeoutError:  # the job's limit ran out during this call: stop it, don't wait it out
+                        current_ai_user.reset(user_token)
+                        latency = int((time.perf_counter() - started) * 1000)
+                        stopped = ProviderError(name, ErrorKind.TIMEOUT, "stopped: the time limit was reached")
+                        await self._record(ctx, name, model, latency_ms=latency, error=stopped)
+                        attempts.append(_Attempt(name, model, stopped.kind, stopped.message))
+                        raise time_up() from None
                     except ProviderError as exc:
                         current_ai_user.reset(user_token)
                         latency = int((time.perf_counter() - started) * 1000)
@@ -591,9 +658,11 @@ class ProviderManager:
                         action, delay = self._on_error(name, model, exc, attempt)
                         if action != RETRY:
                             break
-                        await self._sleep(delay)
+                        left = job_time_left()
+                        await self._sleep(delay if left is None else max(0.0, min(delay, left)))
                         continue
                     current_ai_user.reset(user_token)
+                    self._failures_in_a_row.pop(name, None)
                     await self._record(ctx, name, model, usage=result.usage, latency_ms=result.latency_ms)
                     return result
                 if action == NEXT_PROVIDER:
@@ -720,6 +789,7 @@ class ProviderManager:
                         await self._sleep(delay)
                         continue
                     latency = int((time.perf_counter() - started) * 1000)
+                    self._failures_in_a_row.pop(name, None)
                     await self._record(ctx, name, model, usage=usage, latency_ms=latency)
                     yield {
                         "type": "end",

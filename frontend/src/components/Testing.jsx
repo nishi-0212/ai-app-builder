@@ -5,6 +5,7 @@ import { Review } from './Changes.jsx'
 import { Donut } from './fx.jsx'
 import { Icon } from './icons.jsx'
 import { Burst } from './motion.jsx'
+import { AppBlocker, blockerFrom, stopOther } from './AppBlocker.jsx'
 
 const pretty = (name) => String(name || '').split('::').pop().replace(/^test_/, '').replace(/_/g, ' ')
 
@@ -13,6 +14,7 @@ export function TestTab({ projectId }) {
   const [last, setLast] = useState(null)
   const [flow, setFlow] = useState(null) // { job, kind, exec, next }
   const [error, setError] = useState(null)
+  const [blocker, setBlocker] = useState(null) // another app of yours is running: { project_name, ..., retry }
 
   const load = (refresh = false) => Promise.all([
     api(`/api/projects/${projectId}/environment${refresh ? '?refresh=true' : ''}`).then(setEnv),
@@ -29,18 +31,33 @@ export function TestTab({ projectId }) {
   const hasTests = comp.commands.some((c) => c.kind === 'test')
   const runCommands = comp.commands.filter((c) => c.kind === 'run')
 
+  // Same check as the Overview: if another of your apps is running, say so with a button to stop it.
+  const refused = (e, retry) => {
+    const b = blockerFrom(e, projectId)
+    if (b) setBlocker({ ...b, retry })
+    else setError(e)
+  }
   const start = async (kind, body = {}) => {
-    setError(null)
+    setError(null); setBlocker(null)
     try {
       if (needsInstall(kind)) {
-        const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...target, approve: true } })
+        // Like the Overview, ask the server to start the app after the setup: it then checks straight away (not
+        // after minutes of setup) that the app is allowed to start.
+        const thenRun = kind === 'run' ? { then_run: { command: body.command, args: body.args || [] } } : {}
+        const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...target, approve: true, ...thenRun } })
         setFlow({ job: out.job_id, kind: 'install', exec: out.execution.id, next: { kind, body } })
         return
       }
       const path = kind === 'test' ? 'test' : 'run'
       const out = await api(`/api/projects/${projectId}/${path}`, { method: 'POST', body: { ...target, ...(kind === 'test' ? { kind: 'test' } : {}), ...body } })
       setFlow({ job: out.job_id, kind, exec: out.execution.id })
-    } catch (e) { setError(e) }
+    } catch (e) { refused(e, { kind, body }) }
+  }
+  const stopOtherAndStart = async () => {
+    const b = blocker
+    setBlocker(null)
+    await stopOther(b)
+    start(b.retry.kind, b.retry.body)
   }
   const finished = async (job) => {
     const f = flow
@@ -48,8 +65,11 @@ export function TestTab({ projectId }) {
       if (job.status === 'succeeded') {
         await load(true)
         setFlow(null)
+        const r = job.result || {}
+        if (r.next_job_id) setFlow({ job: r.next_job_id, kind: 'run', exec: r.next_execution_id }) // the server started it
+        else if (r.next_error) refused(Object.assign(new Error(r.next_error), { details: r.next_details }), f.next)
         // continue with what the user asked for, now that the libraries are there
-        setTimeout(() => startAfterInstall(f.next), 0)
+        else setTimeout(() => startAfterInstall(f.next), 0)
       } else {
         setFlow(null)
         setError(new Error(job.status === 'cancelled' ? 'Setup was stopped.'
@@ -65,7 +85,7 @@ export function TestTab({ projectId }) {
       const path = next.kind === 'test' ? 'test' : 'run'
       const out = await api(`/api/projects/${projectId}/${path}`, { method: 'POST', body: { ...target, ...(next.kind === 'test' ? { kind: 'test' } : {}), ...next.body } })
       setFlow({ job: out.job_id, kind: next.kind, exec: out.execution.id })
-    } catch (e) { setError(e) }
+    } catch (e) { refused(e, next) }
   }
   const running = flow && !flow.done
 
@@ -89,13 +109,14 @@ export function TestTab({ projectId }) {
 
       {runCommands.length > 0 && (
         <TryIt projectId={projectId} commands={runCommands} disabled={running}
-          onStart={(body) => start('run', body)} flow={flow?.kind === 'run' ? flow : null} onDone={finished} />
+          onStart={(body) => start('run', body)} flow={flow?.kind === 'run' ? flow : null} onDone={finished}
+          blocker={<AppBlocker blocker={blocker} onStopAndStart={stopOtherAndStart} />} />
       )}
     </>
   )
 }
 
-function TryIt({ projectId, commands, disabled, onStart, flow, onDone }) {
+function TryIt({ projectId, commands, disabled, onStart, flow, onDone, blocker }) {
   const [key, setKey] = useState(commands[0].key)
   const [args, setArgs] = useState('')
   const cmd = commands.find((c) => c.key === key) || commands[0]
@@ -119,6 +140,7 @@ function TryIt({ projectId, commands, disabled, onStart, flow, onDone }) {
         <button className="primary" disabled={disabled} onClick={() => onStart({ command: cmd.key, args: args.trim() ? args.trim().match(/"[^"]*"|\S+/g).map((a) => a.replace(/^"|"$/g, '')) : [] })}>
           <Icon name="play" size={13} />{commands.length > 1 ? 'Start' : name(cmd)}</button>
       </div>
+      {blocker}
       {flow && !flow.done && cmd.server && status?.url && (
         <Note kind={status.listening ? 'ok' : 'info'}>{status.listening
           ? <>Your app is running: <a href={status.url} target="_blank" rel="noreferrer">open it <Icon name="external" size={12} /></a></> : 'Starting the app…'}{' '}

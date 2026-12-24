@@ -178,7 +178,7 @@ export default function Landing() {
 
       <footer className="l-foot">
         <span className="brand"><Mark size={20} /><span>AI App Builder</span></span>
-        <span>Free AI first · nothing is ever pushed or published</span>
+        <span>Free AI first · nothing is sent to GitHub unless you approve a pull request</span>
       </footer>
     </div>
   )

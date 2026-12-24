@@ -99,7 +99,7 @@ Invoke-RestMethod "$B/api/github/$($c.project.id)/summary" -Headers $H    # lang
 $body = '{"repository_url":"https://github.com/me/private-app","token":"github_pat_...","save_token":false,"allow_external_ai":false}'
 ```
 
-**Modify a project** (nothing is pushed)
+**Modify a project** (nothing is sent to GitHub unless you approve a pull request)
 
 ```powershell
 $m = Invoke-RestMethod "$B/api/projects/4/modify" -Method Post -Headers $H -ContentType application/json `

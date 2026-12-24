@@ -4,6 +4,7 @@ import { api } from '../api.js'
 import { ErrorNote, Note, Progress, Spinner } from './ui.jsx'
 import { Icon } from './icons.jsx'
 import { clock, useElapsed } from './fx.jsx'
+import { AppBlocker, blockerFrom, stopOther } from './AppBlocker.jsx'
 
 // How long a web app started from here keeps running (the server stops it after this).
 const EXPLORE_SECONDS = 30 * 60
@@ -84,12 +85,7 @@ export function ExploreApp({ projectId }) {
     const b = blocker
     setBlocker(null); setError(null); setRestarting(true)
     try {
-      await api(`/api/projects/${b.project_id}/executions/${b.execution_id}/stop`, { method: 'POST' }).catch(() => {})
-      for (let i = 0; i < 60; i++) { // wait until it has really stopped
-        const s = await api(`/api/projects/${b.project_id}/status`).catch(() => null)
-        if (!s?.active) break
-        await new Promise((r) => setTimeout(r, 750))
-      }
+      await stopOther(b)
       await startWeb()
     } finally { setRestarting(false) }
   }
@@ -102,7 +98,8 @@ export function ExploreApp({ projectId }) {
       setFlow({ job: out.job_id, kind: 'run', exec: out.execution.id, web })
       if (web) refreshStatus()
     } catch (e) {
-      if (e.details?.reason === 'app_running' && e.details.project_id !== Number(projectId)) setBlocker(e.details)
+      const b = blockerFrom(e, projectId)
+      if (b) setBlocker(b)
       else setError(e)
     }
   }
@@ -116,7 +113,8 @@ export function ExploreApp({ projectId }) {
         const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...p.target, approve: true, then_run: thenRun } })
         setFlow({ job: out.job_id, kind: 'install', exec: out.execution.id, next: { body, web } })
       } catch (e) {
-        if (e.details?.reason === 'app_running' && e.details.project_id !== Number(projectId)) setBlocker(e.details)
+        const b = blockerFrom(e, projectId)
+        if (b) setBlocker(b)
         else setError(e)
       }
       return
@@ -147,7 +145,8 @@ export function ExploreApp({ projectId }) {
         setFlow({ job: r.next_job_id, kind: 'run', exec: r.next_execution_id, web })
         if (web) refreshStatus()
       } else if (r.next_error) {
-        if (r.next_details?.reason === 'app_running' && r.next_details.project_id !== Number(projectId)) setBlocker(r.next_details)
+        const b = blockerFrom({ details: r.next_details }, projectId)
+        if (b) setBlocker(b)
         else setError(new Error(r.next_error))
         refreshStatus()
       } else if (f.next) run(f.next.body, f.next.web)
@@ -213,12 +212,7 @@ export function ExploreApp({ projectId }) {
         </div>
       </div>
       {restarting && !webRunning && <Note kind="info">Restarting your app…</Note>}
-      {blocker && (
-        <Note kind="info">
-          <span><strong>{blocker.project_name}</strong> is running. Stop it to start this one.</span>{' '}
-          <button className="primary small" onClick={stopOtherAndStart}>Stop {blocker.project_name} and start this one</button>
-        </Note>
-      )}
+      <AppBlocker blocker={blocker} onStopAndStart={stopOtherAndStart} />
       {otherRun && !busy && !restarting && <Note kind="info">Something else is working on this project right now (see the bar at the top of the page). Stop it there, or try again when it finishes.</Note>}
       <ErrorNote error={error} />
 

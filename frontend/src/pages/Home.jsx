@@ -45,7 +45,7 @@ export default function Home() {
         <div className="panel-icon"><Icon name="branch" size={18} /></div>
         <div className="min0 grow">
           <h2>Improve an existing project</h2>
-          <p className="muted small">Paste a GitHub link. The AI reads the code and helps you change it safely; nothing is pushed back.</p>
+          <p className="muted small">Paste a GitHub link. The AI reads the code and helps you change it safely. Nothing is sent to GitHub unless you approve a pull request.</p>
           <ImportBox />
         </div>
       </section>

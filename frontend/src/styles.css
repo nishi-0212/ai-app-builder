@@ -950,3 +950,12 @@ ul.ticks.planned li::after { display: none; }
 .send-github .token-box { display: grid; gap: 6px; margin: 12px 0; }
 .send-github .preview-box { border-top: 1px solid var(--line-2); margin-top: 14px; padding-top: 12px; display: grid; gap: 10px; }
 .send-github .preview-box .button.big { justify-self: start; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+.problems { border-top: 1px solid var(--line-2); margin-top: 14px; padding-top: 10px; }
+.problems ul { margin: 4px 0 10px; padding-left: 18px; }
+.problems li { margin: 4px 0; }
+code.wrap { white-space: pre-wrap; word-break: break-word; display: block; }
+.quality-list { margin: 6px 0 0; padding-left: 18px; }
+.quality-list li { margin: 4px 0; }
+.choices-made { margin: 6px 0 0; padding-left: 18px; }
+.choices-made li { margin: 4px 0; }
+.quality-notes { margin-top: 8px; }
