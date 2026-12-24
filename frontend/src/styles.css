@@ -946,3 +946,7 @@ ul.ticks.planned li::after { display: none; }
 .side-nav.recent .truncate { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-nav.recent a > :not(.truncate) { flex: none; }
 .storage-warning { margin: 12px 24px 0; }
+.send-github h2 { display: flex; align-items: center; gap: 8px; }
+.send-github .token-box { display: grid; gap: 6px; margin: 12px 0; }
+.send-github .preview-box { border-top: 1px solid var(--line-2); margin-top: 14px; padding-top: 12px; display: grid; gap: 10px; }
+.send-github .preview-box .button.big { justify-self: start; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }

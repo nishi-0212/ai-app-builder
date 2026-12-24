@@ -96,9 +96,9 @@ export default function Project() {
           <TabBar id={id} tab={tab} />
           {tab === 'overview' && <Overview project={project} onJob={setJob} />}
           {tab === 'code' && <div className="card flush"><CodeBrowser projectId={id} refreshKey={refresh} /></div>}
-          {tab === 'change' && <ChangeTab projectId={id} onChanged={() => setRefresh((r) => r + 1)} />}
+          {tab === 'change' && <ChangeTab projectId={id} github={project.project_type === 'github'} refreshKey={refresh} onChanged={() => setRefresh((r) => r + 1)} />}
           {tab === 'test' && <TestTab projectId={id} />}
-          {tab === 'history' && <HistoryTab projectId={id} onChanged={() => setRefresh((r) => r + 1)} />}
+          {tab === 'history' && <HistoryTab projectId={id} github={project.project_type === 'github'} refreshKey={refresh} onChanged={() => setRefresh((r) => r + 1)} />}
         </>
       )}
       {dialog === 'rename' && <RenameDialog project={project} onClose={() => setDialog(null)}

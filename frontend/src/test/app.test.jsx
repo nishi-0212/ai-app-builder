@@ -11,6 +11,7 @@ import { DeleteDialog } from '../pages/Project.jsx'
 import { TestResult } from '../components/Testing.jsx'
 import { ChangeTab, Review } from '../components/Changes.jsx'
 import Settings from '../pages/Settings.jsx'
+import { SendToGitHub, changeName } from '../components/SendToGitHub.jsx'
 import Login from '../pages/Login.jsx'
 import { fakeApi } from './fakeApi.js'
 
@@ -322,5 +323,39 @@ describe('running bar', () => {
     expect(await screen.findByText('Your app is running')).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/uvicorn|--port|python/)
     expect(screen.getByRole('button', { name: /Stop it/ })).toBeTruthy()
+  })
+})
+
+describe('send to github', () => {
+  it('names changes in plain words', () => {
+    expect(changeName('AI modification #3: Add a dark mode')).toBe('Add a dark mode')
+    expect(changeName('Revert AI modification #3')).toBe('Undo of change #3')
+  })
+  it('sends only after the person confirms, then shows the live preview link', async () => {
+    let pr = null
+    const calls = fakeApi({
+      'GET /api/github/1/send': () => ({ changes: ['AI modification #1: Add a dark mode'], token_saved: false, can_send: true,
+        reason: null, pull_request: pr }),
+      'POST /api/github/1/send': () => {
+        pr = { number: 7, url: 'https://github.com/acme/shop/pull/7', branch: 'ai-app-builder/changes-1', title: 'Add a dark mode', sent_at: '2026-12-24T10:00:00Z' }
+        return { ...pr, updated: false, commits: 1 }
+      },
+      'GET /api/github/1/preview': () => ({ state: 'ready', preview_url: 'https://shop-pr-7.onrender.com',
+        pull_request: { ...pr, state: 'open' }, message: null }),
+    })
+    wrap(<SendToGitHub projectId={1} />)
+    expect(await screen.findByText('Add a dark mode')).toBeInTheDocument()
+    const sendButton = screen.getByRole('button', { name: 'Send to GitHub' })
+    expect(sendButton).toBeDisabled() // a token is needed first
+    await userEvent.type(screen.getByLabelText(/GitHub token/), 'github_pat_' + 'x'.repeat(30))
+    await userEvent.click(sendButton)
+    expect(calls.some((c) => c.method === 'POST')).toBe(false) // asks first
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, send' }))
+    const live = await screen.findByRole('link', { name: /See your change live/ })
+    expect(live).toHaveAttribute('href', 'https://shop-pr-7.onrender.com')
+    expect(live).toHaveAttribute('rel', 'noopener noreferrer')
+    const sent = calls.find((c) => c.method === 'POST').body
+    expect(sent).toEqual({ confirm: true, token: 'github_pat_' + 'x'.repeat(30), save_token: true })
+    expect(screen.getByRole('link', { name: /Pull request #7/ })).toHaveAttribute('href', 'https://github.com/acme/shop/pull/7')
   })
 })

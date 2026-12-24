@@ -5,6 +5,7 @@ import { Details, DiffView, ErrorNote, Note, Progress, Spinner, friendly, when }
 import { TestResult } from './Testing.jsx'
 import { useToast } from './feedback.jsx'
 import { Icon } from './icons.jsx'
+import { SendToGitHub } from './SendToGitHub.jsx'
 
 const IDEAS = [
   'Add clear error messages when the input is invalid',
@@ -22,7 +23,7 @@ const CONFIRM = {
   accept_validation_errors: 'Apply it even though the automatic check found problems',
 }
 
-export function ChangeTab({ projectId, onChanged }) {
+export function ChangeTab({ projectId, onChanged, github = false, refreshKey }) {
   const location = useLocation()
   const [request, setRequest] = useState(() => (typeof location.state?.request === 'string' ? location.state.request.slice(0, 7900) : ''))
   const [work, setWork] = useState(null) // { job, mod }
@@ -85,6 +86,7 @@ export function ChangeTab({ projectId, onChanged }) {
       )}
       {work?.job && <Progress key={work.job} jobId={work.job} kind="change" title="The AI is preparing your change" onDone={prepared} />}
       {work && ready && <Review projectId={projectId} modId={work.mod} onChanged={onChanged} />}
+      {github && <SendToGitHub projectId={projectId} refreshKey={refreshKey} />}
     </>
   )
 }
@@ -195,7 +197,7 @@ export function Review({ projectId, modId, onChanged, compact = false }) {
   )
 }
 
-export function HistoryTab({ projectId, onChanged }) {
+export function HistoryTab({ projectId, onChanged, github = false, refreshKey }) {
   const [mods, setMods] = useState(null)
   const [runs, setRuns] = useState([])
   const [open, setOpen] = useState(null)
@@ -211,6 +213,8 @@ export function HistoryTab({ projectId, onChanged }) {
     ...runs.map((r) => ({ type: 'test', at: r.created_at, item: r })),
   ].sort((a, b) => (a.at < b.at ? 1 : -1))
   return (
+    <>
+    {github && <SendToGitHub projectId={projectId} refreshKey={refreshKey} />}
     <div className="card">
       <h2>History</h2>
       {events.length === 0 && <p className="muted">No changes or test runs yet.</p>}
@@ -244,5 +248,6 @@ export function HistoryTab({ projectId, onChanged }) {
         })}
       </ul>
     </div>
+    </>
   )
 }

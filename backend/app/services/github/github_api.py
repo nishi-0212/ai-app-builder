@@ -9,6 +9,7 @@ so a rate-limited answer is treated as "metadata unknown", not as a failure.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import httpx
 
@@ -75,3 +76,23 @@ class GitHubAPI:
                 f"Repository {ref.full_name} was not found. If it is private, provide a personal access token"
             )
         return None  # 403 rate limit, 5xx, ...: continue with git's own checks
+
+    async def call(self, method: str, path: str, token: str | None, body: dict | None = None,
+                   params: dict | None = None) -> tuple[int, Any]:
+        """Any REST call: (HTTP status, JSON body or None). Status 0 when GitHub could not be reached."""
+        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+                   "User-Agent": USER_AGENT}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        url = f"{self.settings.github_api_base_url.rstrip('/')}{path}"
+        try:
+            async with httpx.AsyncClient(transport=self.transport, timeout=self.settings.github_api_timeout_seconds,
+                                         follow_redirects=True) as client:
+                response = await client.request(method, url, headers=headers, json=body, params=params)
+        except httpx.HTTPError:
+            return 0, None
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        return response.status_code, data

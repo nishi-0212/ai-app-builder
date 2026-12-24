@@ -58,6 +58,8 @@ class Repository(TimestampMixin, Base):
     encrypted_token: Mapped[str | None] = mapped_column(Text)
     # Consent to send this repository's contents to external (cloud) AI providers.
     external_ai_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # Changes sent back to GitHub on the user's click, newest last: [{number, url, branch, commit, title, sent_at}]
+    pull_requests: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     analysis: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     ai_summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     ai_summary_error: Mapped[str | None] = mapped_column(Text)

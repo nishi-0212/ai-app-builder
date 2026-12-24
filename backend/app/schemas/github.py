@@ -120,3 +120,40 @@ class CodebaseNarrative(BaseModel):
     main_components: list[ComponentNote] = Field(default_factory=list, max_length=15)
     how_to_run: list[str] = Field(default_factory=list, description="Likely commands, only if supported by the data")
     notable_points: list[str] = Field(default_factory=list, max_length=10)
+
+
+class SendChangesIn(BaseModel):
+    confirm: bool = Field(default=False, description="Must be true: nothing is sent to GitHub without it")
+    token: SecretStr | None = Field(default=None, description="Token that can write to the repository. Never returned.")
+    save_token: bool = Field(default=False, description="Keep the token, encrypted, for the next send and previews")
+    title: str | None = Field(default=None, max_length=200)
+
+
+class PullRequestOut(BaseModel):
+    number: int
+    url: str
+    branch: str
+    commit: str | None = None
+    title: str
+    sent_at: str | None = None
+    state: str | None = None  # open | closed | merged (from GitHub, when asked)
+
+
+class SendChangesOut(PullRequestOut):
+    updated: bool  # True: an open pull request got the new changes
+    commits: int
+
+
+class SendStatusOut(BaseModel):
+    changes: list[str]  # what would be sent, oldest first
+    token_saved: bool
+    can_send: bool
+    reason: str | None = None
+    pull_request: PullRequestOut | None = None
+
+
+class PreviewOut(BaseModel):
+    state: str  # none | waiting | building | ready | failed | unknown
+    preview_url: str | None
+    pull_request: PullRequestOut | None
+    message: str | None

@@ -20,11 +20,16 @@ from app.schemas.github import (
     GitHubStatusOut,
     GitHubStructureOut,
     GitHubSummaryOut,
+    PreviewOut,
     ReanalyzeIn,
     RepositoryOut,
+    SendChangesIn,
+    SendChangesOut,
+    SendStatusOut,
     StructureNode,
 )
 from app.schemas.project import ProjectOut
+from app.services.github.change_sender import ChangeSender
 from app.utils.file_utils import UnsafePathError, normalize_relative_path
 
 router = APIRouter(prefix="/api/github", tags=["github"])
@@ -204,3 +209,40 @@ def forget_token(project_id: int, user: CurrentUser, session: SessionDep) -> Non
     """Delete the saved (encrypted) access token."""
     _, repo = _repo_project(session, user, project_id)
     repo.encrypted_token = None
+
+
+# ---- sending applied changes back to GitHub (only on the user's click), and the preview of them -------------------
+@router.get("/{project_id}/send", response_model=SendStatusOut)
+async def send_status(project_id: int, user: CurrentUser, request: Request) -> SendStatusOut:
+    """What "Send to GitHub" would send now. Nothing is sent."""
+    sender = ChangeSender(request.app.state.github)
+    with request.app.state.db.session() as session:
+        project, repo = _repo_project(session, session.merge(user), project_id)
+        pending = await asyncio.to_thread(sender.pending, project)
+        reason = None
+        if repo.protocol != "https":
+            reason = "ssh"
+        elif not pending.commits:
+            reason = "nothing_to_send"
+        return SendStatusOut(changes=pending.commits[-50:], token_saved=repo.encrypted_token is not None,
+                             can_send=reason is None, reason=reason, pull_request=sender.latest(repo))
+
+
+@router.post("/{project_id}/send", response_model=SendChangesOut)
+async def send_changes(project_id: int, body: SendChangesIn, user: CurrentUser, request: Request) -> SendChangesOut:
+    """Push the applied changes to a new branch and open a pull request. Needs confirm=true."""
+    sender = ChangeSender(request.app.state.github)
+    with request.app.state.db.session() as session:
+        project, _repo = _repo_project(session, session.merge(user), project_id)
+        out = await sender.send(session, project, confirm=body.confirm, save_token=body.save_token, title=body.title,
+                                token=body.token.get_secret_value() if body.token else None)
+        return SendChangesOut(**out)
+
+
+@router.get("/{project_id}/preview", response_model=PreviewOut)
+async def preview(project_id: int, user: CurrentUser, request: Request) -> PreviewOut:
+    """The live preview of the last pull request, as the hosting service reported it to GitHub."""
+    sender = ChangeSender(request.app.state.github)
+    with request.app.state.db.session() as session:
+        project, _repo = _repo_project(session, session.merge(user), project_id)
+        return PreviewOut(**await sender.preview(project))
