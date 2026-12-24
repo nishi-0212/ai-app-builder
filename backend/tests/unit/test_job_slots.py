@@ -102,3 +102,62 @@ def test_a_full_app_slot_names_the_running_app_at_once(tmp_path: Path, fake_ai) 
         assert "Notes app" not in r.text
     finally:
         env.client.__exit__(None, None, None)
+
+
+def _another_app_running(env, tmp_path: Path) -> None:
+    with env.app.state.db.session() as session:
+        uid = session.get(Project, env.pid).user_id
+        other = Project(user_id=uid, name="BillEasy", project_type="generated", status="ready",
+                        path=str(tmp_path / "billeasy"))
+        session.add(other)
+        session.flush()
+        session.add(Job(id="app-b", user_id=uid, project_id=other.id, job_type="execution", status="running"))
+        session.add(Execution(project_id=other.id, user_id=uid, job_id="app-b", kind="run", status="running",
+                              command="uvicorn main:app", details={"server": True}))
+
+
+def test_setup_for_an_app_says_at_once_that_another_app_is_running(tmp_path: Path, fake_ai) -> None:
+    """Seen live: "BillEasy is running" only came after 2-4 minutes of setup. It must come before the setup."""
+    env = make_env(tmp_path, fake_ai, WEB, execution_max_running_apps=1)
+    try:
+        _another_app_running(env, tmp_path)
+        r = env.client.post(f"/api/projects/{env.pid}/install", headers=env.headers,
+                            json={"approve": True, "allow_host_execution": True,
+                                  "then_run": {"command": "uvicorn:main", "preview": True}})
+        assert r.status_code == 409, r.text
+        assert r.json()["error"]["message"] == "BillEasy is running. Stop it to start this one."
+        assert r.json()["error"]["details"]["reason"] == "app_running"
+        with env.app.state.db.session() as session:  # no setup was started
+            assert session.query(Execution).filter_by(project_id=env.pid).count() == 0
+    finally:
+        env.client.__exit__(None, None, None)
+
+
+def test_the_app_starts_by_itself_when_its_setup_is_done(tmp_path: Path, fake_ai) -> None:
+    """The person may leave the page during setup: the server starts the app, not the browser."""
+    env = make_env(tmp_path, fake_ai, WEB)
+    service = env.app.state.execution
+    try:
+        with env.app.state.db.session() as session:
+            uid = session.get(Project, env.pid).user_id
+            session.add(Job(id="setup-1", user_id=uid, project_id=env.pid, job_type="execution", status="running"))
+            setup = Execution(project_id=env.pid, user_id=uid, job_id="setup-1", kind="install", status="running",
+                              backend="host", command="pip install",
+                              details={"component": "", "stack": "python",
+                                       "then_run": {"command": "uvicorn:main", "args": [], "timeout_seconds": None,
+                                                    "preview": True}})
+            session.add(setup)
+            session.flush()
+            setup_id = setup.id
+        service._installed = lambda *a, **k: {"backend": "host", "tools": []}
+        submitted = []
+        service.submit = lambda *ids: submitted.append(ids)
+        # the setup job is still "running" while it starts the app: that must not block the start
+        outcome = service._start_after_install(setup_id, {"status": "succeeded"})
+        assert "next_error" not in outcome, outcome
+        assert outcome["next_job_id"] and submitted == [(outcome["next_execution_id"], outcome["next_job_id"])]
+        with env.app.state.db.session() as session:
+            run = session.get(Execution, outcome["next_execution_id"])
+            assert run.kind == "run" and run.project_id == env.pid and "uvicorn" in run.command
+    finally:
+        env.client.__exit__(None, None, None)

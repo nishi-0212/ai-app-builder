@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     database_url: str = ""  # derived from data_dir when empty
     auto_migrate: bool = True
     workspaces_dir: Path = PROJECT_ROOT / "workspaces"
+    # Whether data_dir and workspaces_dir survive a restart. Empty: worked out at start-up (a container's own
+    # disk does not; an attached disk does). Set it only to override that check.
+    storage_persistent: bool | None = None
 
     # ---- authentication ------------------------------------------------------
     jwt_secret_key: SecretStr | None = None
@@ -95,6 +98,9 @@ class Settings(BaseSettings):
     ai_quota_cooldown_seconds: float = 3600.0
     # A model that answered "overloaded" (503) or timed out is skipped for this long.
     ai_overload_cooldown_seconds: float = 60.0
+    ai_timeout_cooldown_seconds: float = 600.0  # a model that did not answer in time (it would cost every request)
+    # One AI request (with all its fallbacks) starts no new try after this many seconds. 0: no limit.
+    ai_request_deadline_seconds: float = Field(default=240.0, ge=0)
     ai_model_cache_ttl_seconds: int = 600
     # Model families tried first on any service that offers them free (glob patterns, case-insensitive).
     ai_preferred_model_patterns: CsvList = Field(default_factory=lambda: ["*llama-4*", "*llama4*"])
@@ -239,6 +245,9 @@ class Settings(BaseSettings):
     execution_docker_node_image: str = "node:22-slim"
     execution_memory_mb: int = Field(default=1024, ge=128)
     execution_cpus: float = Field(default=1.5, gt=0)
+    # Host runner: stop a project's command when the whole server has less memory left than this (MB), so a
+    # big build fails on its own instead of crashing the app. 0 turns the check off.
+    execution_server_reserve_mb: int = Field(default=160, ge=0)
     execution_pids_limit: int = Field(default=256, ge=16)  # Docker; the host runner limits active processes
     execution_host_max_processes: int = Field(default=256, ge=4)  # Linux counts every thread of the user
     execution_run_timeout_seconds: int = Field(default=120, ge=1)

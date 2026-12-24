@@ -109,10 +109,16 @@ export function ExploreApp({ projectId }) {
   const start = async (body, web, p = { needsInstall, target }) => {
     setError(null)
     if (p.needsInstall) {
+      setBlocker(null)
       try {
-        const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...p.target, approve: true } })
+        // The server starts the app itself when the setup is done, so leaving this page doesn't stop it.
+        const thenRun = { command: body.command, args: body.args || [], preview: Boolean(body.preview), timeout_seconds: body.timeout_seconds }
+        const out = await api(`/api/projects/${projectId}/install`, { method: 'POST', body: { ...p.target, approve: true, then_run: thenRun } })
         setFlow({ job: out.job_id, kind: 'install', exec: out.execution.id, next: { body, web } })
-      } catch (e) { setError(e) }
+      } catch (e) {
+        if (e.details?.reason === 'app_running' && e.details.project_id !== Number(projectId)) setBlocker(e.details)
+        else setError(e)
+      }
       return
     }
     run(body, web, p.target)
@@ -134,7 +140,17 @@ export function ExploreApp({ projectId }) {
       }
       setEnv(await api(`/api/projects/${projectId}/environment`))
       setFlow(null)
-      if (f.next) run(f.next.body, f.next.web)
+      const r = job.result || {}
+      const web = f.next ? f.next.web : Boolean(info.web_app)
+      if (r.next_job_id) { // the server started the app after the setup: follow it
+        setRunJob(null); setPhase('')
+        setFlow({ job: r.next_job_id, kind: 'run', exec: r.next_execution_id, web })
+        if (web) refreshStatus()
+      } else if (r.next_error) {
+        if (r.next_details?.reason === 'app_running' && r.next_details.project_id !== Number(projectId)) setBlocker(r.next_details)
+        else setError(new Error(r.next_error))
+        refreshStatus()
+      } else if (f.next) run(f.next.body, f.next.web)
       else refreshStatus()
       return
     }
@@ -211,7 +227,7 @@ export function ExploreApp({ projectId }) {
         <>
           {!open && (
             <Note kind="info">{status?.listening ? 'Your app is up. Opening it…'
-              : /^Building/.test(phase) ? `Building your app before it starts… ${clock(startElapsed)}. This can take a few minutes.`
+              : (status?.active?.phase === 'building' || /^Building/.test(phase)) ? `Building your app before it starts… ${clock(startElapsed)}. This can take a few minutes.`
                 : `Starting your app… ${clock(startElapsed)}. On the free server this can take a minute or two.`}</Note>
           )}
           <WatchRun jobId={flow.job} onDone={finished} onJob={(j) => { setPhase(j.message || ''); setRunJob(j) }} />
@@ -317,6 +333,10 @@ function RunEnded({ projectId, executionId, cli = false }) {
   const navigate = useNavigate()
   useEffect(() => { api(`/api/projects/${projectId}/executions/${executionId}`).then(setE).catch(() => {}) }, [projectId, executionId])
   if (!e) return null
+  if (e.details?.out_of_memory) { // not a mistake in the code: the server is too small for this project
+    return <Note kind="bad">This project needs more memory than this server has, so it was stopped before the server
+      ran out of memory. Nothing else was affected. It needs a larger server to build and run.</Note>
+  }
   const output = ((e.output || '') + (e.error ? `\n${e.error}` : '')).trim()
   const failed = !['cancelled', 'timeout', 'succeeded'].includes(e.status)
   // Turn the crash into a change request; the fix is shown for review before anything is applied.

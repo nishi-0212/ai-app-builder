@@ -945,3 +945,4 @@ ul.ticks.planned li::after { display: none; }
 .side-nav a { min-width: 0; overflow: hidden; }
 .side-nav.recent .truncate { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-nav.recent a > :not(.truncate) { flex: none; }
+.storage-warning { margin: 12px 24px 0; }

@@ -136,7 +136,9 @@ function RunOutput({ projectId, executionId }) {
   if (!e) return null
   return (
     <>
-      <p className="muted small">{e.status === 'succeeded' ? 'Finished.' : e.status === 'timeout' ? 'Stopped after the time limit.' : 'The app ended with an error.'}</p>
+      <p className="muted small">{e.details?.out_of_memory ? 'This project needs more memory than this server has. It was stopped before the server ran out of memory; nothing else was affected.'
+        : e.details?.build_failed ? 'The app could not be built, so it was not started.'
+          : e.status === 'succeeded' ? 'Finished.' : e.status === 'timeout' ? 'Stopped after the time limit.' : 'The app ended with an error.'}</p>
       <pre className="terminal">{(e.output || '') + (e.error ? `\n${e.error}` : '') || '(no output)'}</pre>
     </>
   )

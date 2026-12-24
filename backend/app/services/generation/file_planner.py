@@ -10,6 +10,7 @@ with the lowest ``generation_order`` (reported as a warning).
 from __future__ import annotations
 
 import heapq
+from pathlib import PurePosixPath
 
 from app.schemas.generation import ArchitecturePlan, FileManifest, PlannedFile, RequirementAnalysis
 from app.services.generation.architecture_generator import architecture_brief, requirements_brief
@@ -103,11 +104,42 @@ def finalize_manifest(
         if unknown:
             warnings.append(f"{item.path}: ignored unknown dependencies {unknown}")
         item.depends_on = [d for d in item.depends_on if d in files and d != item.path]
+    link_pages(files)
 
     ordered, cycle_breaks = order_files(list(files.values()))
     if cycle_breaks:
         warnings.append("Circular file dependencies were broken at: " + ", ".join(cycle_breaks))
     return ordered, warnings
+
+
+WEB_FOLDERS = ("static", "public", "www", "web", "frontend", "client", "assets", "js", "css")
+
+
+def link_pages(files: dict[str, PlannedFile]) -> None:
+    """A page's script and stylesheet are written after the page, and see it in full: they must use the ids and
+    classes the page really has. The stylesheet also sees the script (classes the script adds)."""
+    pages = [p for p in files if p.lower().endswith((".html", ".htm"))]
+
+    def serves(page: str, path: str) -> bool:  # the page is in the file's folder or a folder above it
+        page_dir, folder = PurePosixPath(page).parent, PurePosixPath(path).parent
+        if page_dir == folder:
+            return True
+        if page_dir not in folder.parents:
+            return False
+        return page_dir != PurePosixPath(".") or folder.parts[0].lower() in WEB_FOLDERS
+
+    scripts = [p for p in files if p.lower().endswith((".js", ".mjs")) and any(serves(pg, p) for pg in pages)]
+    for path in files:
+        lower = path.lower()
+        if not lower.endswith((".js", ".mjs", ".css")):
+            continue
+        own_pages = [pg for pg in pages if serves(pg, path)]
+        needs = own_pages + ([s for s in scripts if set(own_pages) & {pg for pg in pages if serves(pg, s)}]
+                             if lower.endswith(".css") else [])
+        item = files[path]
+        item.depends_on = list(dict.fromkeys([*item.depends_on, *needs]))
+        for page in own_pages:  # the page may list its script; written first, it only needs the file's name
+            files[page].depends_on = [d for d in files[page].depends_on if d != path]
 
 
 def order_files(files: list[PlannedFile]) -> tuple[list[PlannedFile], list[str]]:

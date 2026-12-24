@@ -106,10 +106,13 @@ export function Progress({ jobId, kind, title, onDone }) {
 export function friendly(text) {
   if (!text) return ''
   const t = String(text)
-  if (/All AI providers failed|quota|rate limit|429/i.test(t)) return 'The AI service is busy right now. Please try again in a minute.'
+  if (/did not give a usable answer within/i.test(t)) return t
+  if (/All AI providers failed|No AI provider is currently usable|quota|rate limit|429/i.test(t)) return 'The AI services are busy or out of free requests right now. Please try again in a few minutes.'
+  if (/valid structured output/i.test(t)) return 'The AI answered in a form the app could not read. Trying again usually works.'
+  if (/^Request failed \(HTTP 5\d\d\)$/.test(t)) return 'The server is busy or restarting. Please try again in a minute.'
   if (/Install the dependencies first|requires.*install/i.test(t)) return 'The project needs its libraries first. Click "Run tests" to set them up.'
   if (/already running|busy|in progress/i.test(t)) return 'Something is already running for this project. Wait for it to finish.'
-  return t.replace(/\(POST [^)]*\)/g, '').replace(/POST \/api\S*/g, '').trim()
+  return t.replace(/\((?:GET|POST|PUT|PATCH|DELETE) [^)]*\)/g, '').replace(/(?:see )?(?:GET|POST|PUT|PATCH|DELETE) \/api\S*/g, '').trim()
 }
 
 export function Note({ kind = 'info', children }) {

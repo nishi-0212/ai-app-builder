@@ -12,6 +12,13 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeploy: true
+    # To keep accounts and projects after restarts and deploys (Render bills this): use a paid plan
+    # (free services cannot have a disk), e.g. plan: standard (2 GB, also enough to build Next.js apps),
+    # and uncomment this disk. The mount path must stay /data: the app keeps everything there.
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 1
     envVars:
       - key: ENVIRONMENT
         value: production

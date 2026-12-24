@@ -50,7 +50,12 @@ from app.services.generation.code_generator import CodeGenerationError, generate
 from app.services.generation.file_planner import PlanningError, finalize_manifest, request_manifest
 from app.services.generation.project_validator import validate_project
 from app.services.generation.prompt_analyzer import normalize_prompt
-from app.services.generation.requirement_extractor import essential_questions, extract_requirements
+from app.services.generation.requirement_extractor import (
+    VAGUE_NOTE,
+    essential_questions,
+    extract_requirements,
+    refused_as_vague,
+)
 from app.services.jobs.job_store import INTERRUPTED_MESSAGE, JobStore
 from app.services.jobs.runner import JobCancelled, JobContext, JobFailed, JobRunner
 from app.services.llm.provider_manager import AIContext, ProviderManager
@@ -70,6 +75,11 @@ PROJECT_STATUS_FOR = {
 
 # The steps that write code: the best model (the owner's allowed paid one) goes first for these.
 CODE_WRITING_PURPOSES = ("generation.code", "generation.correction")
+
+
+def _wrote_files(files: list[dict] | None) -> bool:
+    return any(f.get("status") in ("generated", "corrected") for f in files or [])
+
 
 class GenerationService:
     def __init__(
@@ -173,11 +183,14 @@ class GenerationService:
 
     # ================================================================== helpers
     def generations_today(self, session, user_id: int) -> int:
-        return session.scalar(
-            select(func.count(Generation.id)).where(
+        """Builds started today. A build that failed before writing any file (e.g. refused, or the AI services
+        were down) is not counted: it gave the person nothing."""
+        rows = session.execute(
+            select(Generation.status, Generation.files).where(
                 Generation.user_id == user_id, Generation.created_at >= start_of_utc_day()
             )
-        ) or 0
+        ).all()
+        return sum(1 for status, files in rows if not (status in ("failed", "cancelled") and not _wrote_files(files)))
 
     @staticmethod
     def latest(session, project_id: int) -> Generation | None:
@@ -294,6 +307,12 @@ class GenerationService:
                 self.ai, gen.prompt, self._ai_context(gen, "generation.requirements"),
                 max_output_tokens=s.generation_max_output_tokens,
             )
+            if refused_as_vague(out.data):  # vague but harmless: pick a sensible app instead of refusing
+                job.log(f"The request was called vague ({out.data.rejection_reason}); choosing a sensible app instead")
+                out = await extract_requirements(
+                    self.ai, gen.prompt + VAGUE_NOTE, self._ai_context(gen, "generation.requirements"),
+                    max_output_tokens=s.generation_max_output_tokens,
+                )
             self._update(generation_id, requirements=out.data.model_dump())
             job.log(f"Requirements extracted by {out.result.provider}/{out.result.model}: "
                     f"{len(out.data.functional_requirements)} functional requirement(s)")

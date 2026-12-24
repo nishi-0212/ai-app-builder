@@ -41,7 +41,10 @@ describe('session', () => {
 
 describe('plain-language errors', () => {
   it('translates technical messages', () => {
-    expect(friendly('All AI providers failed: gemini 429')).toMatch(/busy right now/)
+    expect(friendly('All AI providers failed: gemini 429')).toMatch(/busy or out of free requests right now/)
+    expect(friendly('The AI model did not return valid structured output')).toMatch(/Trying again usually works/)
+    expect(friendly('Could not load (GET /api/ai/status)')).toBe('Could not load')
+    expect(friendly('Request failed (HTTP 502)')).toMatch(/busy or restarting/)
     expect(friendly('Install the dependencies first (POST /api/projects/1/install with approve=true)')).toMatch(/Run tests/)
     expect(friendly('Something else')).toBe('Something else')
   })

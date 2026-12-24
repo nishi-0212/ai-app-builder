@@ -199,7 +199,7 @@ function AppOverview({ project, gen, onJob }) {
           <dl className="facts">
             <dt>Files</dt><dd>{(gen.files || []).length}</dd>
             {builtWith.length > 0 && <><dt>Built with</dt><dd>{builtWith.map((b) => <span key={b} className="pill static">{b}</span>)}</dd></>}
-            <dt>Quality check</dt><dd>{gen.validation?.status === 'passed' ? 'Passed' : gen.validation ? 'Has warnings' : '-'}</dd>
+            <dt>Quality check</dt><dd>{gen.validation?.status === 'passed' ? 'Passed' : gen.validation?.status === 'failed' ? 'Problems found' : gen.validation ? 'Passed with warnings' : '-'}</dd>
           </dl>
           {project.status === 'ready' && (
             <div className="stack">

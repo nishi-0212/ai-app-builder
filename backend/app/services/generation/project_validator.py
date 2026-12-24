@@ -28,6 +28,8 @@ from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
 from app.services.code_analysis import tree_sitter_support
+from app.services.generation.code_checks import check_code
+from app.services.generation.page_checks import check_pages
 from app.schemas.generation import (
     TestDiscovery,
     ValidationCheck,
@@ -634,6 +636,27 @@ def _json(ctx: _Ctx, rel: str) -> None:
 # ---- tests and secrets -----------------------------------------------------------------------------------------
 
 
+def _names(ctx: _Ctx) -> None:
+    """Names used but defined nowhere (a crash when the code runs), in Python and plain JavaScript files."""
+    for rel in sorted(ctx.files):
+        if not rel.lower().endswith((".py", ".js", ".mjs", ".cjs")):
+            continue
+        text = ctx.text(rel)
+        if text is None:
+            continue
+        for problem in check_code(rel, text).problems:
+            if "syntax error" not in problem:  # reported by the syntax check already
+                line = re.search(r"on line (\d+)", problem)
+                ctx.add("error", "names", problem, rel, int(line.group(1)) if line else None)
+
+
+def _pages(ctx: _Ctx) -> None:
+    """The ids, classes and table columns a page's script uses must exist in the page (page_checks)."""
+    texts = {rel: ctx.text(rel) for rel in ctx.files if rel.lower().endswith((".html", ".htm", ".js", ".mjs", ".css"))}
+    for issue in check_pages({rel: text for rel, text in texts.items() if text is not None}):
+        ctx.add(issue.severity, "pages", issue.message, issue.file, issue.line)
+
+
 def _discover_tests(ctx: _Ctx) -> TestDiscovery:
     detected: list[str] = []
     framework: str | None = None
@@ -731,6 +754,8 @@ def validate_project(
     for rel in files:
         if rel.endswith(JS_SOURCE_SUFFIXES):
             _js_imports(ctx, rel)
+    _names(ctx)
+    _pages(ctx)
     _secrets(ctx)
 
     def status_for(*names: str) -> ValidationCheck:
@@ -740,8 +765,8 @@ def validate_project(
         state = "failed" if errors else "warning" if warnings else "passed"
         return ValidationCheck(name=names[0], status=state, detail=f"{errors} error(s), {warnings} warning(s)")
 
-    checks = [status_for("structure"), status_for("syntax"), status_for("imports"),
-              status_for("dependencies"), status_for("security")]
+    checks = [status_for("structure"), status_for("syntax", "names"), status_for("imports"),
+              status_for("dependencies"), status_for("pages"), status_for("security")]
     tests = _discover_tests(ctx)
     checks.append(ValidationCheck(
         name="tests",

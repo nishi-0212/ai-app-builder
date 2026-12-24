@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Response
 
 from app.api.deps import DatabaseDep, SettingsDep
+from app.core.storage import storage_status
 from app.utils.system_checks import collect_system_status_async
 
 router = APIRouter(prefix="/api/health", tags=["health"])
@@ -40,6 +41,7 @@ def health(db: DatabaseDep, settings: SettingsDep, response: Response) -> dict[s
         "time": datetime.now(UTC).isoformat(),
         "database": database,
         "workspaces": workspaces,
+        "storage": storage_status(settings).as_dict(),
     }
 
 

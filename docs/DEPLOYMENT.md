@@ -135,3 +135,22 @@ rule. `render.yaml` describes one free web service built from the `Dockerfile`.
   so accounts and projects are lost on restart or redeploy; 512 MB of memory, so one job at a time.
 - Anyone who signs up uses the owner's Gemini/Groq free quota (the per-user daily limits in
   `MAX_GENERATIONS_PER_DAY` and `MAX_MODIFICATIONS_PER_DAY` still apply).
+
+**Keeping accounts and projects after a restart (needs a paid plan):**
+Render's free plan has no persistent disk: everything the app stores in `/data` (database, projects,
+saved AI pauses) is lost on every restart and deploy. The app now says so in its log at start-up
+(`DATA WILL BE LOST ON RESTART: ...`), in `/api/health` (`storage.persistent`), and with a banner in the app.
+To keep the data:
+1. In the Render dashboard, open the service → **Settings → Instance Type**, and pick a paid type.
+   A persistent disk needs at least the 512 MB paid type; building Next.js projects needs the 2 GB type
+   (see "Memory" below).
+2. **Disks → Add Disk**: name `data`, mount path **`/data`** (exactly this path: the app stores everything
+   there), size 1 GB is plenty to start. Render bills disks at $0.25 per GB per month.
+3. Save. Render redeploys; after that, restarts and deploys keep accounts and projects.
+   Or uncomment the `disk:` block in `render.yaml` and change `plan:` there instead.
+Check the current prices at https://render.com/pricing before choosing.
+
+**Memory:** the server and the projects it builds and runs share one instance. On 512 MB a small
+Python or plain JavaScript app runs, but `next build` (Next.js) needs roughly 1 to 1.5 GB more. The app
+now stops a build that would use up the server's memory ("This project needs more memory than this
+server has") instead of letting the whole server crash. For Next.js projects, use the 2 GB instance type.

@@ -440,9 +440,11 @@ class ProviderManager:
         # park it briefly so the next requests (e.g. the next generated file) don't
         # spend a free-tier request rediscovering the same overload.
         if kind == ErrorKind.TIMEOUT or (kind == ErrorKind.SERVER and error.status_code == 503):
-            if model is not None:
+            if model is not None:  # a model that hangs costs every request the full timeout: park it longer
                 self._set_cooldown(
-                    self._model_key(name, model), self.settings.ai_overload_cooldown_seconds,
+                    self._model_key(name, model),
+                    self.settings.ai_timeout_cooldown_seconds if kind == ErrorKind.TIMEOUT
+                    else self.settings.ai_overload_cooldown_seconds,
                     "timed out" if kind == ErrorKind.TIMEOUT else "overloaded",
                 )
             return NEXT_MODEL, 0.0
@@ -522,8 +524,12 @@ class ProviderManager:
         except ModelNotAvailableError as exc:
             raise ProviderError(name, ErrorKind.MODEL_NOT_FOUND, exc.message) from exc
 
-    def _unavailable(self, attempts: list[_Attempt], skipped: list[_Attempt]) -> AIUnavailableError:
-        if not attempts and not skipped:
+    def _unavailable(self, attempts: list[_Attempt], skipped: list[_Attempt], *,
+                     gave_up_after: float | None = None) -> AIUnavailableError:
+        if gave_up_after is not None:
+            message = (f"The AI services did not give a usable answer within {gave_up_after:.0f} seconds "
+                       "(they are busy or out of free requests). Please try again in a few minutes.")
+        elif not attempts and not skipped:
             message = "No AI provider is configured"
         elif not attempts:
             message = "No AI provider is currently usable"
@@ -534,7 +540,8 @@ class ProviderManager:
             details={
                 "attempts": [a.as_dict() for a in attempts],
                 "skipped": [s.as_dict() for s in skipped],
-                "hint": "Configure an API key in backend/.env or start Ollama; see GET /api/ai/status",
+                "hint": "The AI services are busy or out of free requests right now. Try again in a few minutes; "
+                        "Settings → AI assistant shows which services are working.",
             },
         )
 
@@ -543,7 +550,17 @@ class ProviderManager:
         ctx = ctx or AIContext()
         candidates, skipped = await self._candidates(ctx)
         attempts: list[_Attempt] = []
+        began = time.monotonic()
+        deadline = self.settings.ai_request_deadline_seconds
+
+        def out_of_time() -> bool:  # one request may still run long; no NEW try starts after the time limit
+            return bool(attempts) and deadline > 0 and time.monotonic() - began > deadline
+
         for name, wanted_model in candidates:
+            if out_of_time():
+                logger.warning("AI request (%s) given up after %.0fs and %d failed tries", ctx.purpose,
+                               time.monotonic() - began, len(attempts))
+                raise self._unavailable(attempts, skipped, gave_up_after=time.monotonic() - began)
             provider = self.providers[name]
             try:
                 models = await self._models_to_try(name, wanted_model)
@@ -553,6 +570,9 @@ class ProviderManager:
             action = NEXT_MODEL
             for model in models:
                 for attempt in range(self.settings.ai_max_retries + 1):
+                    if out_of_time():
+                        action = NEXT_PROVIDER
+                        break
                     if self.cooldown_remaining(name) > 0:
                         action = NEXT_PROVIDER
                         break
@@ -583,35 +603,56 @@ class ProviderManager:
     async def complete_json(
         self, request: CompletionRequest, schema: type[T], ctx: AIContext | None = None
     ) -> StructuredResult[T]:
-        """Ask for JSON matching ``schema``; validate it; repair a bounded number of times."""
-        ctx = ctx or AIContext()
+        """Ask for JSON matching ``schema``; validate it; repair a bounded number of times.
+
+        Repairs go to the model that wrote the answer. If it still cannot produce valid JSON (and nobody picked
+        that model), it is set aside for a while and the request is tried once more on the next AI service."""
+        original = ctx or AIContext()
         instruction = (
             "Respond ONLY with one JSON object, without markdown fences or commentary. "
             "It must validate against this JSON Schema:\n" + json.dumps(schema.model_json_schema())
         )
-        messages = [ChatMessage(role="system", content=instruction), *request.messages]
         last_error = ""
         result: CompletionResult | None = None
-        for attempt in range(self.settings.ai_json_repair_attempts + 1):
-            current = request.model_copy(update={"messages": messages, "json_mode": True})
-            result = await self.complete(current, ctx)
-            try:
-                data = schema.model_validate(extract_json(result.text))
-                return StructuredResult(data=data, result=result, attempts=attempt + 1)
-            except (ValueError, ValidationError) as exc:
-                last_error = str(exc)[:1500]
-                logger.info("Structured output invalid from %s/%s: %s", result.provider, result.model, last_error[:200])
-                messages = [
-                    *messages,
-                    ChatMessage(role="assistant", content=result.text[:8000]),
-                    ChatMessage(
-                        role="user",
-                        content=f"Your previous answer was not valid for the schema: {last_error}\n"
-                        "Return ONLY the corrected JSON object.",
-                    ),
-                ]
-                # Repair with the same provider/model that produced the answer.
-                ctx = replace(ctx, provider=result.provider, model=result.model)
+        total = 0
+        rounds = 1 if original.provider else 2
+        for round_number in range(rounds):
+            ctx = original
+            messages = [ChatMessage(role="system", content=instruction), *request.messages]
+            limit = request.max_output_tokens
+            for attempt in range(self.settings.ai_json_repair_attempts + 1):
+                current = request.model_copy(update={"messages": messages, "json_mode": True,
+                                                     "max_output_tokens": limit})
+                result = await self.complete(current, ctx)
+                total += 1
+                try:
+                    data = schema.model_validate(extract_json(result.text))
+                    return StructuredResult(data=data, result=result, attempts=total)
+                except (ValueError, ValidationError) as exc:
+                    last_error = str(exc)[:1500]
+                    logger.info("Structured output invalid from %s/%s: %s", result.provider, result.model,
+                                last_error[:200])
+                    cut_off = result.finish_reason in ("length", "max_tokens", "MAX_TOKENS")
+                    if cut_off and limit:  # the JSON was simply too long for the limit: give it more room
+                        limit = min(limit * 2, 32_768)
+                    messages = [
+                        *messages,
+                        ChatMessage(role="assistant", content=result.text[:8000]),
+                        ChatMessage(
+                            role="user",
+                            content=("Your previous answer was cut off before the JSON ended. Return the COMPLETE "
+                                     "JSON object, shorter if needed (fewer words in text fields)." if cut_off else
+                                     f"Your previous answer was not valid for the schema: {last_error}\n"
+                                     "Return ONLY the corrected JSON object."),
+                        ),
+                    ]
+                    # Repair with the same provider/model that produced the answer.
+                    ctx = replace(original, provider=result.provider, model=result.model)
+            if round_number + 1 < rounds and result is not None:
+                self._set_cooldown(self._model_key(result.provider, result.model),
+                                   self.settings.ai_overload_cooldown_seconds * 5, "gave invalid structured output")
+                logger.warning("%s/%s could not produce valid JSON for %s; trying another AI service",
+                               result.provider, result.model, original.purpose)
         raise AIResponseError(
             "The AI model did not return valid structured output",
             details={

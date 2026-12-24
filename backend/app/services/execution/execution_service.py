@@ -44,7 +44,14 @@ from app.models.project import Project
 from app.models.user import User
 from app.services.execution.docker_manager import CONTAINER_PREFIX, DockerManager
 from app.services.execution.error_analyzer import analyze_failure, debug_prompt
-from app.services.execution.process_runner import IS_WINDOWS, ProcessResult, ProcessSpec, run_process
+from app.services.execution.process_runner import (
+    IS_WINDOWS,
+    MEMORY_MESSAGE,
+    ProcessResult,
+    ProcessSpec,
+    run_process,
+    server_memory,
+)
 from app.services.execution.project_detector import Command, Component, detect_components, find_component
 from app.services.execution import preview as preview_links
 from app.services.execution.sandbox import (
@@ -184,12 +191,17 @@ class ExecutionService:
         return {"backend": self.backend_status(refresh=refresh), "components": out}
 
     # ================================================================ request side
-    def _ensure_idle(self, session, project_id: int) -> None:
-        if session.scalar(select(Execution.id).where(Execution.project_id == project_id,
-                                                     Execution.status.in_(ACTIVE_EXECUTION_STATUSES)).limit(1)):
+    def _ensure_idle(self, session, project_id: int, *, after_job: str | None = None) -> None:
+        """Nothing else may run for the project. ``after_job``: the job that is starting this one as its last step
+        (it is still marked running at that moment)."""
+        busy = select(Execution.id).where(Execution.project_id == project_id,
+                                          Execution.status.in_(ACTIVE_EXECUTION_STATUSES))
+        jobs = select(Job.id).where(Job.project_id == project_id, Job.status.in_(("queued", "running")))
+        if after_job:
+            busy, jobs = busy.where(Execution.job_id != after_job), jobs.where(Job.id != after_job)
+        if session.scalar(busy.limit(1)):
             raise ConflictError("An execution is already running for this project; stop it or wait for it to finish")
-        if session.scalar(select(Job.id).where(Job.project_id == project_id,
-                                               Job.status.in_(("queued", "running"))).limit(1)):
+        if session.scalar(jobs.limit(1)):
             raise ConflictError("A job is already running for this project")
 
     def _ensure_app_slot(self, session, user: User) -> None:
@@ -271,10 +283,10 @@ class ExecutionService:
         return record
 
     def start(self, session, user: User, project: Project, kind: str, body: Any, *,
-              modification_id: int | None = None) -> tuple[Execution, str]:
+              modification_id: int | None = None, after_job: str | None = None) -> tuple[Execution, str]:
         s = self.settings
         root = self._check_project(project)
-        self._ensure_idle(session, project.id)
+        self._ensure_idle(session, project.id, after_job=after_job)
         comp = self._component(detect_components(root), body.component, body.stack)
         backend = self.choose_backend(body.allow_host_execution)
         installed = self._installed(project.id, comp, root)
@@ -294,6 +306,15 @@ class ExecutionService:
             details.update(steps=steps, network=True, allow_install_scripts=bool(body.allow_install_scripts),
                            manifests_sha=self.manifest_fingerprint(root, comp))
             command_text = " && ".join(preview)
+            then_run = getattr(body, "then_run", None)
+            if then_run is not None:  # start the app when the setup is done, even if nobody watches the page
+                follow = comp.command(then_run.command) if then_run.command else next(
+                    (c for c in comp.commands if c.kind == "run" and c.server), None)
+                if follow is None or follow.kind != "run":
+                    raise BadRequestError("There is no such command to start after the setup")
+                if follow.server:
+                    self._ensure_app_slot(session, user)  # say now, not after minutes of setup, that it can't start
+                details["then_run"] = then_run.model_dump()
         else:
             wanted = kind
             candidates = [c for c in comp.commands if c.kind == wanted]
@@ -440,7 +461,7 @@ class ExecutionService:
         return modification_service.start(session, user, project, modify_body, extra_options=extra)
 
     def start_tests_after_apply(self, session, user: User, project: Project, mod: Modification,
-                                allow_host: bool) -> tuple[Execution, str]:
+                                allow_host: bool, after_job: str | None = None) -> tuple[Execution, str]:
         """Re-run the failing command of a debug fix, or the project's default tests after a modification."""
         opts = mod.options or {}
         source = session.get(Execution, opts["execution_id"]) if opts.get("origin") == "debug" else None
@@ -467,7 +488,7 @@ class ExecutionService:
             body.component, body.stack, body.command, body.args = comp.path, comp.stack, None, []
             kind = "test"
         try:
-            return self.start(session, user, project, kind, body, modification_id=mod.id)
+            return self.start(session, user, project, kind, body, modification_id=mod.id, after_job=after_job)
         except ConflictError as exc:
             if exc.details.get("requires") != "install":
                 raise
@@ -477,9 +498,30 @@ class ExecutionService:
         install = Body()
         install.allow_host_execution, install.component, install.stack = allow_host, body.component, body.stack
         install.approve, install.allow_install_scripts, install.timeout_seconds = True, False, None
-        execution, job_id = self.start(session, user, project, "install", install, modification_id=mod.id)
+        execution, job_id = self.start(session, user, project, "install", install, modification_id=mod.id,
+                                       after_job=after_job)
         execution.details = {**(execution.details or {}), "then": "tests_after_apply"}
         return execution, job_id
+
+    def _start_after_install(self, execution_id: int, outcome: dict[str, Any]) -> dict[str, Any]:
+        """Setup done: start the app it was for. Its ids go into the job result, so a page that is open follows it,
+        and a page opened later finds it running."""
+        from app.schemas.execution import RunIn
+
+        with self.db.session() as session:
+            execution = session.get(Execution, execution_id)
+            d = execution.details or {}
+            user, project = session.get(User, execution.user_id), execution.project
+            body = RunIn(component=d.get("component"), stack=d.get("stack"),
+                         allow_host_execution=execution.backend == "host", **d["then_run"])
+            try:
+                run, job_id = self.start(session, user, project, "run", body, after_job=execution.job_id)
+            except AppError as exc:
+                return {**outcome, "next_error": exc.message, "next_details": exc.details}
+            session.flush()
+            started = (run.id, job_id)
+        self.submit(*started)
+        return {**outcome, "next_execution_id": started[0], "next_job_id": started[1]}
 
     def _continue_after_install(self, execution_id: int, outcome: dict[str, Any]) -> dict[str, Any]:
         """After an install started by a re-check, start that re-check; its ids go into the job result."""
@@ -491,7 +533,7 @@ class ExecutionService:
             user, project = session.get(User, execution.user_id), execution.project
             try:
                 run, job_id = self.start_tests_after_apply(session, user, project, mod,
-                                                           execution.backend == "host")
+                                                           execution.backend == "host", after_job=execution.job_id)
             except AppError as exc:
                 return {**outcome, "next_error": exc.message}
             session.flush()
@@ -595,10 +637,13 @@ class ExecutionService:
             node, _ = host_node()
             env = host_env(paths, cwd=cwd, venv=venv if venv_python(venv, windows=IS_WINDOWS).is_file() else None,
                            node=node, port=port, node_env=node_env)
+            if stack == "node" and (heap := node_heap_mb(server_memory(), s.execution_server_reserve_mb)):
+                env["NODE_OPTIONS"] = f"--max-old-space-size={heap}"  # Node stops itself with a clear message
             return ProcessSpec(argv, cwd, env, timeout, memory_mb=s.execution_memory_mb,
                                max_processes=s.execution_host_max_processes, log_path=log,
                                log_max_bytes=s.execution_log_max_bytes, output_max_chars=s.execution_output_max_chars,
-                               log_append=step > 0)
+                               log_append=step > 0, server_reserve_mb=s.execution_server_reserve_mb or None,
+                               lower_priority=True)
         name = f"{CONTAINER_PREFIX}{execution.id}-{step}"
         image = s.execution_docker_python_image if stack == "python" else s.execution_docker_node_image
         venv_dir = f"/cache/venvs/{slug}"
@@ -672,11 +717,15 @@ class ExecutionService:
             outcome = self._finish(execution_id, d, merged, "Install failed" if merged.status != "succeeded" else None)
             if d.get("then") == "tests_after_apply":
                 outcome = self._continue_after_install(execution_id, outcome)
+            elif d.get("then_run") and merged.status == "succeeded":  # a failed setup starts nothing
+                outcome = self._start_after_install(execution_id, outcome)
             return outcome
 
         node_env = d.get("node_env") or "development"
         step = 0
         if d.get("build_argv"):  # e.g. "next start" serves what "npm run build" made: build it first, every time
+            d["phase"] = "building"
+            self._update(execution_id, details=dict(d))
             job.progress(8, "Building the app")
             job.log(f"Building the app first: {render(d['build_argv'])} (NODE_ENV={node_env})")
             build = self._spec(execution=execution, project_id=project.id, comp_path=d["component"], stack=d["stack"],
@@ -689,6 +738,8 @@ class ExecutionService:
                 d["build_failed"] = True
                 return self._finish(execution_id, d, built, "The app could not be built")
             step = 1
+            d["phase"] = "starting"
+            self._update(execution_id, details=dict(d))
             job.raise_if_cancelled()
         job.progress(10, f"Running: {execution.command}")
         resolved = self._resolve(d["argv"], backend=execution.backend, paths=paths, slug=slug, report=report_name,
@@ -740,6 +791,11 @@ class ExecutionService:
         paths.save_state(state)
 
     def _finish(self, execution_id: int, d: dict[str, Any], result: ProcessResult, failure: str | None) -> dict[str, Any]:
+        said = f"{result.stdout[-4000:]}\n{result.stderr[-4000:]}"
+        if (result.limits or {}).get("stopped_for_memory") or "JavaScript heap out of memory" in said \
+                or "Reached heap limit" in said:
+            d["out_of_memory"] = True
+            failure = MEMORY_MESSAGE
         status = {"succeeded": "succeeded", "failed": "failed", "timeout": "timeout", "cancelled": "cancelled",
                   "error": "failed"}[result.status]
         d.update(limits=result.limits, peak_memory_mb=result.peak_memory_mb, truncated=result.truncated)
@@ -773,6 +829,20 @@ class ExecutionService:
                 what += f" ({summary['failed']} failed, {summary['errors']} errors, {summary['passed']} passed)"
             raise JobFailed(what, result=outcome)
         return outcome
+
+
+def node_heap_mb(memory: tuple[int, int] | None, reserve_mb: int) -> int | None:
+    """A heap size for Node.js that fits in what this server has left, or None when unknown or plenty.
+
+    ``next build`` and similar tools start several Node processes; capping each one's heap makes a too-big build
+    stop with "JavaScript heap out of memory" instead of using up the whole server."""
+    if memory is None:
+        return None
+    limit, used = memory
+    free_mb = (limit - used) // (1024 * 1024) - reserve_mb
+    if free_mb >= 4096:
+        return None
+    return max(128, int(free_mb * 0.6))
 
 
 class _Comp:

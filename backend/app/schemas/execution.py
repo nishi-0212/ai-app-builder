@@ -19,10 +19,19 @@ class _Target(BaseModel):
                                    "is not available")
 
 
+class ThenRun(BaseModel):
+    """What to start when the setup has finished (the server starts it, whether or not a page is open)."""
+    command: str | None = Field(default=None, max_length=200, description="Command key; default: the web app")
+    args: list[str] = Field(default_factory=list, max_length=20)
+    timeout_seconds: int | None = Field(default=None, ge=1, le=86_400)
+    preview: bool = False
+
+
 class InstallIn(_Target):
     approve: bool = Field(default=False, description="Explicit approval: install downloads and runs package code")
     allow_install_scripts: bool = Field(
         default=False, description="npm only: also run packages' install scripts (off by default)")
+    then_run: ThenRun | None = Field(default=None, description="Start this when the setup succeeds")
 
 
 class RunIn(_Target):
@@ -65,6 +74,7 @@ class ExecutionSummaryOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    phase: str | None = None  # "building" while a web app is built before it starts
 
 
 class ExecutionOut(ExecutionSummaryOut):

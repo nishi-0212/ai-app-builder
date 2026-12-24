@@ -90,3 +90,4 @@ class PasswordResetIn(TokenIn):
 class AuthOptionsOut(BaseModel):
     email_verification: bool
     password_reset: bool
+    storage_persistent: bool = True  # False: accounts and projects are lost when the server restarts

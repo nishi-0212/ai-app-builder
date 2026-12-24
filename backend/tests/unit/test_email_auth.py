@@ -42,7 +42,8 @@ def _client(tmp_path, brevo: FakeBrevo, **overrides) -> TestClient:
 def test_sign_up_sends_a_confirmation_email_and_sign_in_waits_for_it(tmp_path):
     brevo = FakeBrevo()
     with _client(tmp_path, brevo) as client:
-        assert client.get("/api/users/auth-options").json() == {"email_verification": True, "password_reset": True}
+        assert client.get("/api/users/auth-options").json() == {"email_verification": True, "password_reset": True,
+                                                                    "storage_persistent": True}
         created = client.post("/api/users/register", json={"email": "Ana@Example.com", "password": PASSWORD})
         assert created.status_code == 201 and created.json()["email_verified"] is False
         mail = brevo.sent[0]
@@ -110,6 +111,7 @@ def test_if_brevo_refuses_the_account_is_still_made_and_the_key_is_never_shown(t
 
 def test_without_email_set_up_sign_up_works_as_before(tmp_path):
     with TestClient(create_app(make_settings(tmp_path))) as client:
-        assert client.get("/api/users/auth-options").json() == {"email_verification": False, "password_reset": False}
+        assert client.get("/api/users/auth-options").json() == {"email_verification": False, "password_reset": False,
+                                                                    "storage_persistent": True}
         assert register_and_login(client)["Authorization"].startswith("Bearer ")
         assert client.post("/api/users/forgot-password", json={"email": "alice@example.com"}).status_code == 400

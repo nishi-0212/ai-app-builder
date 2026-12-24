@@ -139,6 +139,7 @@ function Shell() {
           <button className="icon-btn ghost" aria-label="Quick search" onClick={openPalette}><Icon name="search" /></button>
         </div>
         <CommandPalette />
+        <StorageWarning />
         <main id="main" key={location.pathname.split('/').slice(0, 3).join('/')} className="page">
           <ErrorBoundary key={location.pathname}>
             <Routes>
@@ -176,3 +177,17 @@ createRoot(document.getElementById('root')).render(
     </BrowserRouter>
   </StrictMode>,
 )
+
+// When the server keeps its data on a temporary disk (e.g. Render's free plan), say so: a restart deletes
+// accounts and projects, so people should download what they want to keep.
+function StorageWarning() {
+  const [temporary, setTemporary] = useState(false)
+  useEffect(() => { api('/api/users/auth-options').then((o) => setTemporary(o.storage_persistent === false)).catch(() => {}) }, [])
+  if (!temporary) return null
+  return (
+    <div className="note bad storage-warning" role="note">
+      <Icon name="shield" size={14} />
+      <span><strong>Test server:</strong> accounts and projects are deleted when this server restarts. Download anything you want to keep.</span>
+    </div>
+  )
+}

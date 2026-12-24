@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
-import { Details, DiffView, ErrorNote, Note, Progress, Spinner, when } from './ui.jsx'
+import { Details, DiffView, ErrorNote, Note, Progress, Spinner, friendly, when } from './ui.jsx'
 import { TestResult } from './Testing.jsx'
 import { useToast } from './feedback.jsx'
 import { Icon } from './icons.jsx'
@@ -28,26 +28,39 @@ export function ChangeTab({ projectId, onChanged }) {
   const [work, setWork] = useState(null) // { job, mod }
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(null)
+  const [failed, setFailed] = useState(null) // the last request the AI could not prepare: { prompt, reason }
   // Coming back to this tab: pick up a change the AI is still preparing, or one waiting for review.
   useEffect(() => {
     let live = true
     api(`/api/projects/${projectId}/changes`).then((list) => {
       if (!live) return
       const open = list.find((m) => (m.approval_status === 'drafting' && m.job_id) || m.approval_status === 'pending')
-      if (!open) return
+      if (!open) {
+        if (list[0]?.approval_status === 'failed') { // the newest request failed: say why here, not only in History
+          setFailed({ prompt: list[0].prompt, reason: list[0].error })
+          setRequest((r) => r || list[0].prompt.slice(0, 7900))
+        }
+        return
+      }
       setWork((w) => w || { job: open.approval_status === 'drafting' ? open.job_id : null, mod: open.id })
       if (open.approval_status === 'pending') setReady(true)
       setRequest((r) => r || open.prompt.slice(0, 7900))
     }).catch(() => {})
     return () => { live = false }
   }, [projectId])
-  const submit = async (e) => {
-    e.preventDefault()
-    setError(null); setReady(false)
+  const send = async (prompt) => {
+    setError(null); setReady(false); setFailed(null)
     try {
-      const out = await api(`/api/projects/${projectId}/modify`, { method: 'POST', body: { prompt: request.trim() } })
+      const out = await api(`/api/projects/${projectId}/modify`, { method: 'POST', body: { prompt: prompt.trim() } })
       setWork({ job: out.job_id, mod: out.modification.id })
     } catch (err) { setError(err) }
+  }
+  const submit = (e) => { e.preventDefault(); send(request) }
+  const prepared = (job) => {
+    if (job?.status === 'failed' || job?.status === 'cancelled') {
+      setWork(null)
+      setFailed({ prompt: request, reason: job.status === 'cancelled' ? 'It was stopped.' : job.error })
+    } else setReady(true)
   }
   const busy = work && !ready
   return (
@@ -64,7 +77,13 @@ export function ChangeTab({ projectId, onChanged }) {
         <ErrorNote error={error} />
         <div className="row end"><button className="primary" disabled={busy || request.trim().length < 15}>Suggest the change →</button></div>
       </form>
-      {work?.job && <Progress key={work.job} jobId={work.job} kind="change" title="The AI is preparing your change" onDone={() => setReady(true)} />}
+      {failed && !work && (
+        <Note kind="bad">
+          <span>The AI couldn't prepare this change. {friendly(failed.reason || 'Something went wrong.')}</span>
+          <button className="primary small" onClick={() => send(failed.prompt)}><Icon name="refresh" size={13} />Try again</button>
+        </Note>
+      )}
+      {work?.job && <Progress key={work.job} jobId={work.job} kind="change" title="The AI is preparing your change" onDone={prepared} />}
       {work && ready && <Review projectId={projectId} modId={work.mod} onChanged={onChanged} />}
     </>
   )

@@ -72,7 +72,7 @@ class Script:
     """Routes each AI request to a stage by markers in the prompt, and records the calls."""
 
     def __init__(self) -> None:
-        self.requirements: dict[str, Any] = REQUIREMENTS
+        self.requirements: dict[str, Any] | list[dict[str, Any]] = REQUIREMENTS
         self.architecture: dict[str, Any] = ARCHITECTURE
         self.manifest: dict[str, Any] = MANIFEST
         self.code: dict[str, str] = dict(CODE)
@@ -99,6 +99,8 @@ class Script:
             return json.dumps(self.architecture)
         if "RequirementAnalysis" in blob:
             self.calls["requirements"] += 1
+            if isinstance(self.requirements, list):  # successive answers
+                return json.dumps(self.requirements.pop(0) if len(self.requirements) > 1 else self.requirements[0])
             return json.dumps(self.requirements)
         raise AssertionError("unrecognised AI request")
 
@@ -321,7 +323,8 @@ def test_unsafe_paths_from_ai_are_never_written(
     assert job["status"] == "failed"
     gen = client.get(f"/api/projects/{started['project']['id']}/generation", headers=auth_headers).json()
     assert gen["status"] == "failed" and gen["manifest"] is None
-    assert script.calls["manifest"] == 1 + settings.ai_json_repair_attempts  # the model was asked to repair
+    # the model was asked to repair, then one other AI service was tried (a fixed number of tries, never endless)
+    assert script.calls["manifest"] == 2 * (1 + settings.ai_json_repair_attempts)
     assert not list(settings.workspaces_dir.parent.glob("**/escape.py"))
 
 
@@ -475,3 +478,21 @@ def test_project_named_after_the_app_and_can_be_renamed_and_downloaded(
     other = register_and_login(client, "other-user@example.com")
     assert client.patch(f"/api/projects/{pid}", json={"name": "x"}, headers=other).status_code == 404
     assert client.get(f"/api/projects/{pid}/download", headers=other).status_code == 404
+
+
+def test_a_vague_request_becomes_a_sensible_app_instead_of_a_refusal(
+        client: TestClient, auth_headers: dict, script: Script) -> None:
+    script.requirements = [{"is_software_request": False, "rejection_reason": "The request is vague"}, REQUIREMENTS]
+    job = wait_for_job(client, auth_headers, start(client, auth_headers)["job_id"])
+    assert job["status"] == "succeeded", job
+    assert script.calls["requirements"] == 2
+    assert "short or vague, but harmless" in script.prompts[1]  # asked again, saying a vague request is fine
+
+
+def test_a_build_that_wrote_nothing_does_not_use_a_daily_build(
+        client: TestClient, auth_headers: dict, script: Script) -> None:
+    script.requirements = {"is_software_request": False, "rejection_reason": "This is a recipe question"}
+    job = wait_for_job(client, auth_headers, start(client, auth_headers)["job_id"])
+    assert job["status"] == "failed"
+    usage = client.get("/api/users/usage", headers=auth_headers).json()
+    assert usage["limits"]["generations_today"]["used"] == 0

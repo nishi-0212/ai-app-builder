@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, SessionDep, SettingsDep, rate_limit
 from app.core.exceptions import AuthenticationError, BadRequestError, ConflictError, NotFoundError, PermissionDeniedError
+from app.core.storage import storage_status
 from app.core.security import (
     create_access_token,
     create_link_token,
@@ -101,7 +102,8 @@ async def _send_verification(request: Request, user: User) -> bool:
 @router.get("/auth-options", response_model=AuthOptionsOut)
 def auth_options(settings: SettingsDep) -> AuthOptionsOut:
     """What the sign-in page offers: email confirmation and password reset (only when email is set up)."""
-    return AuthOptionsOut(email_verification=settings.email_verification_required, password_reset=settings.email_enabled)
+    return AuthOptionsOut(email_verification=settings.email_verification_required, password_reset=settings.email_enabled,
+                          storage_persistent=storage_status(settings).persistent)
 
 
 @router.post("/verify-email", response_model=TokenOut,

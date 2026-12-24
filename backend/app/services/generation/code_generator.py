@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import re
 from dataclasses import dataclass
 
@@ -19,6 +20,7 @@ from app.services.llm.base_provider import ChatMessage, CompletionRequest, Compl
 from app.services.llm.provider_manager import AIContext, ProviderManager
 from app.services.llm.api_notes import CURRENT_API_NOTES
 from app.services.generation.app_shape import WEB_APP_SHAPE
+from app.services.generation.code_checks import check_code
 
 SYSTEM = """You are a senior software engineer writing ONE file of a multi-file application.
 
@@ -44,6 +46,8 @@ Rules:
 SYSTEM += "\n\n" + CURRENT_API_NOTES + "\n\n" + WEB_APP_SHAPE
 
 TRUNCATED_REASONS = {"length", "max_tokens", "MAX_TOKENS"}
+
+logger = logging.getLogger(__name__)
 
 
 class CodeGenerationError(Exception):
@@ -173,7 +177,7 @@ async def generate_file(
         content = strip_code_fences(text)
         if not content.endswith("\n"):
             content += "\n"
-        if result.finish_reason not in TRUNCATED_REASONS and (not continued or looks_complete(target.path, content)):
+        if result.finish_reason not in TRUNCATED_REASONS and (not continued or joined_ok(target.path, content)):
             return GeneratedFile(content=content, result=result, attempts=attempts)
         # Still unfinished: one fresh try, asking for a more compact file and allowing a longer answer.
         note = ("\n\nYour previous answer for this file was too long and got cut off. Write a more compact but "
@@ -187,28 +191,56 @@ async def generate_file(
 
 # How many times a cut-off answer is continued before starting over.
 MAX_CONTINUATIONS = 3
-CONTINUE_NOTE = ("Your answer was cut off because it reached the output limit. Continue EXACTLY where it stopped, "
-                 "from the very next character. Output only the remaining part of the file: do not repeat anything "
-                 "already written, do not start over, no explanations, no code fences.")
+CONTINUE_NOTE = ("Your answer was cut off because it reached the output limit. Continue EXACTLY where it stopped. "
+                 "Start your reply by writing the last, unfinished line again IN FULL, from its first character "
+                 "(with its indentation), then write the rest of the file. Do not repeat anything before that line, "
+                 "do not start over, no explanations, no code fences.")
 
 
 def join_continuation(before: str, more: str) -> str:
-    """Join a cut-off answer and its continuation: drop a fence the model put around the rest, and any text it
-    repeated from the end of the first part."""
+    """Join a cut-off answer and its continuation at a line break, never in the middle of a word.
+
+    The continuation is asked to write the unfinished last line again in full. The joined text keeps the complete
+    lines of the first part and takes everything from that line on from the continuation. Lines the model
+    repeated from further back are dropped. A model that went on from the next character instead is handled too;
+    if it lost characters doing so, the checks after joining (``code_checks``) find the damage."""
     rest = more
     fence = re.match(r"^\s*```[^\n`]*\n", rest)
     if fence:
         rest = rest[fence.end():]
         if rest.rstrip().endswith("```") and not before.lstrip().startswith("```"):
             rest = rest.rstrip()[:-3]  # (a fence around the whole answer is removed later, as for any answer)
-    longest = min(len(before), len(rest), 600)
-    for size in range(longest, 15, -1):  # the model often repeats the last line(s) it wrote
+    cut = before.rfind("\n") + 1
+    kept, partial = before[:cut], before[cut:]  # complete lines, and the unfinished one ("" when cut at a break)
+    rest_lines = rest.split("\n")
+    kept_lines = kept.split("\n")[:-1]
+    # Repeated complete lines: the end of the kept part comes again at the start of the continuation.
+    for size in range(min(len(kept_lines), len(rest_lines) - 1, 40), 0, -1):
+        if [ln.rstrip() for ln in kept_lines[-size:]] == [ln.rstrip() for ln in rest_lines[:size]] \
+                and any(ln.strip() for ln in rest_lines[:size]):
+            rest = "\n".join(rest_lines[size:])
+            break
+    first = rest.split("\n", 1)[0]
+    if not partial.strip():
+        return kept + (rest if not partial or first.startswith(partial) else partial + rest)
+    if first.strip() and first.lstrip().startswith(partial.strip()):
+        return kept + rest  # the unfinished line, written again in full
+    longest = min(len(before), len(rest), 600)  # it repeated some text from just before the cut, then went on
+    for size in range(longest, 7, -1):
         if before.endswith(rest[:size]):
             return before + rest[size:]
-    partial = before[before.rfind("\n") + 1:]  # cut off mid-line, and the line is written again in full
-    if len(partial.strip()) >= 2 and rest.startswith(partial):
-        return before[:len(before) - len(partial)] + rest
-    return before + rest
+    return before + rest  # it went on from the next character
+
+
+def joined_ok(path: str, content: str) -> bool:
+    """A file written in several parts must be whole, parse, and use only names that exist (a damaged join often
+    leaves a broken name behind, e.g. SEATE for SELLER_STATE). Otherwise it is written again."""
+    if not looks_complete(path, content):
+        return False
+    check = check_code(path, content)
+    if not check.ok:
+        logger.info("Joined %s failed its checks: %s", path, "; ".join(check.problems[:3]))
+    return check.ok
 
 
 def looks_complete(path: str, content: str) -> bool:

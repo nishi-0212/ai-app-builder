@@ -99,3 +99,71 @@ def test_completeness_checks() -> None:
     assert looks_complete("a.js", "const s = '}{'; // )\nf({a: [1]});") and not looks_complete("a.js", "f({a: [1")
     assert looks_complete("s.css", "a { color: red; }") and not looks_complete("s.css", "a { color: red;")
     assert join_continuation("line one\nline tw", "line two\nline three") == "line one\nline two\nline three"
+
+
+INVOICE_JS = (
+    "const SELLER_STATE = 'Karnataka';\n"
+    "const GREETING = \"Thank you for your business, see you again soon\";\n"
+    "function invoiceState(items) {\n"
+    "  return {\n"
+    "    seller_state: SELLER_STATE,\n"
+    "    note: GREETING,\n"
+    "    total: items.reduce((sum, item) => sum + item.price, 0),\n"
+    "  };\n"
+    "}\n"
+    "document.getElementById('save-btn').addEventListener('click', () => console.log(invoiceState([])));\n"
+)
+
+
+def _cut_inside(text: str, marker: str, offset: int) -> tuple[str, str, str]:
+    """(first part, the unfinished line written again in full + the rest, the rest from the next character)."""
+    at = text.index(marker) + offset
+    line_start = text.rfind("\n", 0, at) + 1
+    return text[:at], text[line_start:], text[at:]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("marker, offset", [
+    ("SELLER_STATE,", 2),          # in the middle of a word: "SE|LLER_STATE"
+    ("for your business", 8),      # in the middle of a string
+    ("    note:", 0),              # exactly at the start of a line
+])
+async def test_a_cut_anywhere_is_joined_exactly_when_the_line_is_written_again(marker: str, offset: int) -> None:
+    first, again, _ = _cut_inside(INVOICE_JS, marker, offset)
+    ai = ScriptedAI([(first, "length"), (again, "stop")])
+    assert await write_path(ai, "static/app.js") == INVOICE_JS
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("marker, offset", [("SELLER_STATE,", 2), ("for your business", 8), ("    note:", 0)])
+async def test_a_cut_anywhere_is_joined_exactly_when_the_model_goes_on_from_the_next_character(
+        marker: str, offset: int) -> None:
+    first, _, rest = _cut_inside(INVOICE_JS, marker, offset)
+    ai = ScriptedAI([(first, "length"), (rest, "stop")])
+    assert await write_path(ai, "static/app.js") == INVOICE_JS
+
+
+@pytest.mark.anyio
+async def test_letters_lost_at_the_join_are_caught_and_the_file_is_written_again() -> None:
+    first, _, rest = _cut_inside(INVOICE_JS, "SELLER_STATE,", 2)
+    damaged = rest[len("LLER_ST"):]  # the model skipped some letters: "SE" + "ATE," = "SEATE,"
+    assert "seller_state: SEATE," in first + damaged
+    ai = ScriptedAI([(first, "length"), (damaged, "stop"), (INVOICE_JS, "stop")])
+    assert await write_path(ai, "static/app.js") == INVOICE_JS
+    assert len(ai.requests) == 3  # the damaged join was not saved: the file was written again
+
+
+@pytest.mark.anyio
+async def test_a_damaged_python_join_is_caught_too() -> None:
+    code = "TAX_RATE = 0.18\n\n\ndef total(amount):\n    return amount * (1 + TAX_RATE)\n"
+    first, _, rest = _cut_inside(code, "TAX_RATE)", 3)
+    ai = ScriptedAI([(first, "length"), (rest[4:], "stop"), (code, "stop")])  # "TAX" + "RATE)" = TAXRATE
+    assert await write_path(ai, "app/money.py") == code
+    assert len(ai.requests) == 3
+
+
+async def write_path(ai, path: str) -> str:
+    target = PlannedFile(path=path, file_type="code", purpose="x", depends_on=[], generation_order=1)
+    out = await generate_file(ai, AIContext(), project_brief="An invoice app", plan_listing=path,
+                              target=target, generated={}, max_output_tokens=1000, context_chars=1000)
+    return out.content

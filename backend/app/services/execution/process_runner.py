@@ -50,6 +50,11 @@ class ProcessSpec:
     output_max_chars: int = 100_000
     # Extra clean-up on timeout/cancel (e.g. ``docker kill <name>``); the process tree is killed anyway.
     on_kill: Callable[[], None] | None = None
+    # Stop the command when the whole server has less than this much memory left (MB). Project code runs on
+    # the same machine as the app itself: without this, a big build (e.g. ``next build``) uses up the memory
+    # and the hosting service restarts everything. None: no check.
+    server_reserve_mb: int | None = None
+    lower_priority: bool = False  # posix: run at a lower CPU priority, so the app itself stays responsive
 
 
 @dataclass
@@ -63,6 +68,60 @@ class ProcessResult:
     peak_memory_mb: float | None = None
     limits: dict[str, object] = field(default_factory=dict)
     error: str | None = None
+
+
+MEMORY_MESSAGE = ("This project needs more memory than this server has. It was stopped before the server ran out "
+                  "of memory, so nothing else was affected.")
+MEMORY_CHECK_SECONDS = 1.0
+
+
+def _read_int(path: str) -> int | None:
+    try:
+        text = Path(path).read_text().strip()
+    except OSError:
+        return None
+    return int(text) if text.isdigit() else None
+
+
+def _stat_value(path: str, key: str) -> int:
+    try:
+        for line in Path(path).read_text().splitlines():
+            name, _, value = line.partition(" ")
+            if name == key and value.strip().isdigit():
+                return int(value)
+    except OSError:
+        pass
+    return 0
+
+
+def server_memory() -> tuple[int, int] | None:
+    """(limit, in use) in bytes for this whole server or container, or None when it cannot be read.
+
+    Uses the container's memory limit (cgroup v2, then v1), else the machine's memory. File cache that the
+    kernel can drop at once (inactive_file) is not counted as in use."""
+    if IS_WINDOWS:
+        return None
+    limit = _read_int("/sys/fs/cgroup/memory.max")
+    current = _read_int("/sys/fs/cgroup/memory.current")
+    if limit and current is not None:
+        return limit, max(0, current - _stat_value("/sys/fs/cgroup/memory.stat", "inactive_file"))
+    limit = _read_int("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+    current = _read_int("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+    if limit and current is not None and limit < (1 << 60):
+        return limit, max(0, current - _stat_value("/sys/fs/cgroup/memory/memory.stat", "total_inactive_file"))
+    total = _stat_value("/proc/meminfo", "MemTotal:")  # kB
+    available = _stat_value("/proc/meminfo", "MemAvailable:")
+    if total and available:
+        return total * 1024, (total - available) * 1024
+    return None
+
+
+def _out_of_memory(reserve_mb: int, reader: Callable[[], tuple[int, int] | None]) -> bool:
+    reading = reader()
+    if reading is None:
+        return False
+    limit, used = reading
+    return limit - used < reserve_mb * 1024 * 1024
 
 
 class _Tail:
@@ -184,9 +243,15 @@ if IS_WINDOWS:
                 self.handle = None
 
 
-def _posix_limits(memory_mb: int | None, max_processes: int | None) -> Callable[[], None]:
+def _posix_limits(memory_mb: int | None, max_processes: int | None, lower_priority: bool = False) -> Callable[[], None]:
     def apply() -> None:  # runs in the child before exec
         import resource
+
+        if lower_priority:
+            try:
+                os.nice(10)
+            except OSError:
+                pass
 
         if memory_mb:  # RLIMIT_DATA, not RLIMIT_AS: Node.js reserves far more address space than it uses, and
             limit = memory_mb * 1024 * 1024  # aborts at start-up under RLIMIT_AS (npm could never run on Linux)
@@ -208,7 +273,8 @@ def _reader(stream, name: str, sink: queue.Queue) -> None:  # noqa: ANN001
 
 
 def run_process(spec: ProcessSpec, *, cancel: threading.Event | None = None,
-                on_output: Callable[[str, str], None] | None = None) -> ProcessResult:
+                on_output: Callable[[str, str], None] | None = None,
+                memory_reader: Callable[[], tuple[int, int] | None] = server_memory) -> ProcessResult:
     """Blocking. ``on_output(stream, text)`` gets batched new output about every half second.
 
     Never raises for the child's behaviour (non-zero exit, timeout, crash); returns a result instead.
@@ -237,7 +303,7 @@ def run_process(spec: ProcessSpec, *, cancel: threading.Event | None = None,
             kwargs["creationflags"] = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP | (_CREATE_SUSPENDED if job else 0)
         else:
             kwargs["start_new_session"] = True
-            kwargs["preexec_fn"] = _posix_limits(spec.memory_mb, spec.max_processes)
+            kwargs["preexec_fn"] = _posix_limits(spec.memory_mb, spec.max_processes, spec.lower_priority)
         try:
             proc = subprocess.Popen(spec.argv, cwd=spec.cwd, env=spec.env, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)  # noqa: S603
@@ -262,7 +328,9 @@ def run_process(spec: ProcessSpec, *, cancel: threading.Event | None = None,
         open_streams = 2
         pending: dict[str, list[str]] = {"stdout": [], "stderr": []}
         last_flush = time.monotonic()
+        last_memory_check = 0.0
         outcome: str | None = None
+        stopped_for_memory = False
 
         def flush() -> None:
             for name in ("stdout", "stderr"):
@@ -313,6 +381,13 @@ def run_process(spec: ProcessSpec, *, cancel: threading.Event | None = None,
                 elif now - started > spec.timeout:
                     outcome = "timeout"
                     kill()
+                elif spec.server_reserve_mb and now - last_memory_check >= MEMORY_CHECK_SECONDS:
+                    last_memory_check = now
+                    if _out_of_memory(spec.server_reserve_mb, memory_reader):
+                        outcome, stopped_for_memory = "failed", True
+                        limits["stopped_for_memory"] = True
+                        logger.warning("Stopped %s: the server was running out of memory", Path(spec.argv[0]).name)
+                        kill()
             elif now - started > spec.timeout + KILL_WAIT_SECONDS:
                 break  # a grandchild still holds the pipes open after the kill: stop reading
         flush()
@@ -324,7 +399,8 @@ def run_process(spec: ProcessSpec, *, cancel: threading.Event | None = None,
         status = outcome or ("succeeded" if exit_code == 0 else "failed")
         truncated = bool(stdout.dropped or stderr.dropped or log_written >= spec.log_max_bytes)
         return ProcessResult(status, exit_code, stdout.text(), stderr.text(), int((time.monotonic() - started) * 1000),
-                             truncated=truncated, peak_memory_mb=peak, limits=limits)
+                             truncated=truncated, peak_memory_mb=peak, limits=limits,
+                             error=MEMORY_MESSAGE if stopped_for_memory else None)
     finally:
         if log is not None:
             log.close()

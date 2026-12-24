@@ -9,7 +9,7 @@ const LABELS = {
   generation: 'Building your app', modification: 'Preparing your change', github_connect: 'Opening the project',
   github_analysis: 'Reading the project',
 }
-const EXEC_LABELS = { install: 'Getting your app ready', run: 'Your app is running', test: 'Running the checks', lint: 'Checking the code' }
+const EXEC_LABELS = { install: 'Getting your app ready', build: 'Building your app', run: 'Your app is running', test: 'Running the checks', lint: 'Checking the code' }
 
 export function BusyBanner({ projectId }) {
   const [jobs, setJobs] = useState([])
@@ -25,7 +25,7 @@ export function BusyBanner({ projectId }) {
         setJobs(list)
         if (list.some((j) => j.job_type === 'execution')) {
           const s = await api(`/api/projects/${projectId}/status`).catch(() => null)
-          if (alive && s?.active) setKinds({ [s.active.job_id]: s.active.kind })
+          if (alive && s?.active) setKinds({ [s.active.job_id]: s.active.phase === 'building' ? 'build' : s.active.kind })
         }
       } catch { /* try again */ }
     }

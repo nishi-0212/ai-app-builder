@@ -54,3 +54,8 @@ class Execution(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     project: Mapped[Project] = relationship(back_populates="executions")
+
+    @property
+    def phase(self) -> str | None:
+        """What a run is doing now: "building" (before a production start) or "starting"/None."""
+        return (self.details or {}).get("phase")

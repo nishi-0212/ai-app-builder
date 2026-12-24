@@ -17,6 +17,7 @@ from app.core.exceptions import register_exception_handlers
 from app.core.frontend import mount_frontend
 from app.core.logging import configure_logging
 from app.core.security import SlidingWindowRateLimiter, resolve_jwt_secret
+from app.core.storage import storage_status
 from app.database.connection import Database
 from app.database.migrate import upgrade_to_head
 from app.services.email_sender import EmailSender
@@ -63,6 +64,10 @@ def create_app(
 
     for folder in (settings.data_dir, settings.generated_projects_dir, settings.github_projects_dir, settings.execution_dir):
         folder.mkdir(parents=True, exist_ok=True)
+    storage = storage_status(settings)
+    logger.info("Data folder: %s; projects: %s; database: %s", storage.data_dir, storage.workspaces_dir, storage.database)
+    if not storage.persistent:
+        logger.warning("DATA WILL BE LOST ON RESTART: %s", storage.reason)
 
     if settings.auto_migrate:
         upgrade_to_head(settings.resolved_database_url)
